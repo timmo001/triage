@@ -20,7 +20,7 @@
     "dompurify": "3.5.0",
     "effect": "4.1.7",
     "lit": "3.3.3",
-    "marked": "18.3.0"
+    "marked": "18.4.0"
   },
   "devDependencies": {}
 }
