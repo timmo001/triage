@@ -65,7 +65,7 @@ jobs:
           sudo test -f data/server.db
 
       - name: Check the app image serves the web UI
-        run: curl -sf http://127.0.0.1:7172/ | grep -q '<triage-app>'
+        run: grep -q '<triage-app>' <<<"$(curl -sf http://127.0.0.1:7172/)"
 
       # The Supervisor mounts both journal directories read only, with no machine ID.
       - name: Check the app image reads the host journal
