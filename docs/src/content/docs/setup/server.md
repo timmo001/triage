@@ -50,7 +50,7 @@ Install the [Home Assistant app](/install#home-assistant), then:
 1. Set **server_admin_token** to a long random value, at least 32 characters, such as from `openssl rand -base64 32`, and start the app.
 2. Add hosts and workers from any machine with `triage` installed, using `--server`, as below.
 
-The app's other options are **trust_proxy**, **decide_daily**, **suggest_daily**, **new_hours**, **quiet_hours**, **language** and **hide_sidebar**, which match the [settings](/configuration#server) of the same name. Small Home Assistant boards, such as the Green or Yellow, are rarely up to running models, so leave decide and suggest to a [worker](/setup/workers) on those.
+The app's other options are **trust_proxy**, **decide_daily**, **suggest_daily**, **new_hours**, **quiet_hours**, **event_days**, **language** and **hide_sidebar**, which match the [settings](/configuration#server) of the same name. Small Home Assistant boards, such as the Green or Yellow, are rarely up to running models, so leave decide and suggest to a [worker](/setup/workers) on those.
 
 The app also collects Home Assistant Core's own errors and warnings, as the host `home-assistant`, unless you turn off **collect_core**. The app reads them from the host journal, which Home Assistant mounts into it read only. Each error comes with its traceback, and is grouped by the logger that logged it. Its integration is shown with it, with links to the integration's docs and Core's issues for one built into Core, or its version and issue tracker for a custom one, along with Core's version and any warnings and errors Core logged in the 30 seconds before it. They're redacted like every other host's events, and the names of devices, entities, areas and people in Home Assistant are taken out too. The app reads those, and the versions, from Home Assistant's config directory, which is also mounted read only. If the app can't read the host journal, the issues page says so.
 
@@ -77,6 +77,16 @@ triage hosts add home-assistant --server http://192.168.1.20:7171
 Then set the app's **server_url** to that server's URL and **host_token** to the printed token, and restart it. The **collect_** options still choose what's collected. The app runs no server: port 7171 only answers the Supervisor's health check, **Triage** in the sidebar says where the errors go, and there's no MCP server to announce, so add the other server's to Home Assistant by hand. Its server options, such as **decide_daily**, do nothing.
 
 Errors wait in `/data/triage.db` until the server has them, and go every 30 seconds. On its first start in this mode the app reads the whole host journal again, and the server skips the errors it already has, so a server restored from a backup gets any it missed since. Issues carry on as before, since redaction tokens don't change how events are grouped. Turn on **server_internal** to send the values behind them too, as the agent's `TRIAGE_SERVER_INTERNAL` does, so the server's web UI can show them. That only works for a server on this network, such as at a `192.168` address or a single-label name.
+
+## Old events
+
+The server keeps events for 90 days, so its database doesn't keep growing. Once a day, starting 5 minutes after it starts, it deletes older ones, except the latest 5 of each issue's for each fingerprint and those a suggested fix was based on. Change how long with [`TRIAGE_EVENT_DAYS`](/configuration#server), or the app's **event_days**, and set it to `0` to keep every event.
+
+Expired events still count. Each issue keeps its count, first and last seen and hosts, and each fingerprint its count, so [merging and unmerging](/issues#merging) still add up. Issues, decisions, labels, notes and suggestions are never deleted. An issue's page and [`triage events`](/commands/events) say how many of its events expired.
+
+The first time any expire, the server switches its database to incremental auto-vacuum, which rewrites it once, so it briefly needs free space about the size of the database and pauses while it runs. After that it gives the freed space back to the disk after each daily run.
+
+Once an event expires, the server can't tell it has seen it, so a host that sent it again would count it twice. Hosts remember what they've sent, so that only happens when a host loses its own database and reads its journal again from the start.
 
 ## Backups
 

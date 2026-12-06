@@ -39,6 +39,12 @@ configuration:
     description: >-
       Jak długo problem może trwać bez zdarzeń, zanim ucichnie. Rozwiązany
       problem, który wraca, przez ten czas ma też stan „powrócił”.
+  event_days:
+    name: Dni przechowywania zdarzeń
+    description: >-
+      Jak długo serwer przechowuje zdarzenia. Starsze są codziennie usuwane,
+      poza 5 najnowszymi z każdego problemu dla każdego odcisku, i nadal
+      liczą się do swoich problemów. 0 zachowuje wszystkie zdarzenia.
   # Home Assistant shows the language codes as they are, so the description
   # names them. Keep the language names in their own languages.
   language:

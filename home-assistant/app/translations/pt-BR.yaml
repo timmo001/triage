@@ -42,6 +42,13 @@ configuration:
       Por quanto tempo um problema pode ficar sem eventos antes de ficar
       silencioso. Um problema resolvido que volta também fica como regrediu
       por esse tempo.
+  event_days:
+    name: Dias para manter eventos
+    description: >-
+      Por quanto tempo o servidor mantém os eventos. Os mais antigos são
+      apagados todos os dias, exceto os 5 mais recentes de cada problema por
+      impressão digital, e continuam contando para seus problemas. 0 mantém
+      todos os eventos.
   # Home Assistant shows the language codes as they are, so the description
   # names them. Keep the language names in their own languages.
   language:

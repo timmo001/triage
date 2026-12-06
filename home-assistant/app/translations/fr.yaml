@@ -43,6 +43,13 @@ configuration:
       Combien de temps un problème peut rester sans événement avant d’être
       calme. Un problème résolu qui revient reste aussi régressé pendant ce
       temps.
+  event_days:
+    name: Jours de conservation des événements
+    description: >-
+      Combien de temps le serveur garde les événements. Les plus anciens sont
+      supprimés chaque jour, sauf les 5 derniers de chaque problème par
+      empreinte, et comptent toujours pour leurs problèmes. 0 garde tous les
+      événements.
   # Home Assistant shows the language codes as they are, so the description
   # names them. Keep the language names in their own languages.
   language:

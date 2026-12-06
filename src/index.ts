@@ -35,12 +35,13 @@ import {
 import { layerOptions } from "./options.js";
 import { Redactor } from "./redact.js";
 import { BackupAdmin } from "./server/BackupAdmin.js";
+import * as Expiry from "./server/Expiry.js";
 import { IssueAdmin } from "./server/IssueAdmin.js";
 import * as Server from "./server/Server.js";
 import { TokenAdmin } from "./server/TokenAdmin.js";
 import { TokenName, Tokens } from "./server/Tokens.js";
 import { languages, Translations } from "./server/Translations.js";
-import { Store, type TokenScope } from "./store/Store.js";
+import { keptSamples, Store, type TokenScope } from "./store/Store.js";
 import { isInternalUrl } from "./triage/internal.js";
 import { layerAutomatic, LlmProvider, Suggester } from "./triage/Suggester.js";
 import { layerShadow, Provider, Triager } from "./triage/Triager.js";
@@ -406,7 +407,9 @@ const events = Command.make(
 
     yield* Console.log(
       [
-        `${page.events.length} of ${page.total} events`,
+        page.expired > 0
+          ? `${page.events.length} of ${page.total} stored events, and ${page.expired} older ones expired`
+          : `${page.events.length} of ${page.total} events`,
         ...page.events.map(eventLine),
       ].join("\n"),
     );
@@ -1208,6 +1211,17 @@ const serve = Command.make(
       Flag.withFallbackConfig(Config.Int("TRIAGE_SUGGEST_DAILY")),
       Flag.withDefault(5),
     ),
+    eventDays: Flag.Int("event-days").pipe(
+      Flag.withDescription(
+        `How many days the server keeps events for. Older ones expire every day, except the latest ${keptSamples} of each issue's for each fingerprint, and still count towards their issues. 0 keeps every event`,
+      ),
+      Flag.withFallbackConfig(Config.Int("TRIAGE_EVENT_DAYS")),
+      Flag.withDefault(90),
+      Flag.filterMap(
+        (days) => (days >= 0 ? Option.some(days) : Option.none()),
+        (days) => `--event-days can't be negative, but was ${days}`,
+      ),
+    ),
     language: Flag.String("language").pipe(
       Flag.withDescription(`The web UI's language: ${languages.join(", ")}`),
       Flag.withFallbackConfig(Config.String("TRIAGE_LANGUAGE")),
@@ -1371,6 +1385,7 @@ const serve = Command.make(
       logged(
         Layer.mergeAll(
           Server.layer(input),
+          Expiry.layer({ days: input.eventDays }),
           yield* processLoops(input),
           homeAssistantCollection,
         ).pipe(

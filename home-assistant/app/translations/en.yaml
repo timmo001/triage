@@ -37,6 +37,14 @@ configuration:
     description: >-
       How long an issue can go without events before it's quiet. A resolved
       issue that comes back also stays regressed for this long.
+  # An event is one occurrence of an issue. A fingerprint is what groups
+  # events into an issue.
+  event_days:
+    name: Days to keep events
+    description: >-
+      How long the server keeps events. Older ones are deleted every day,
+      except the latest 5 of each issue's for each fingerprint, and still count
+      towards their issues. 0 keeps every event.
   # Home Assistant shows the language codes as they are, so the description
   # names them. Keep the language names in their own languages.
   language:

@@ -40,6 +40,12 @@ configuration:
       Hoe lang een probleem zonder gebeurtenissen kan blijven voordat het
       rustig is. Een opgelost probleem dat terugkomt, blijft ook zo lang
       teruggekeerd.
+  event_days:
+    name: Dagen dat gebeurtenissen bewaard blijven
+    description: >-
+      Hoe lang de server gebeurtenissen bewaart. Oudere worden elke dag
+      verwijderd, behalve de laatste 5 van elk probleem per vingerafdruk, en
+      tellen nog mee voor hun problemen. 0 bewaart alle gebeurtenissen.
   # Home Assistant shows the language codes as they are, so the description
   # names them. Keep the language names in their own languages.
   language:

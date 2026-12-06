@@ -42,6 +42,7 @@ Environment variables win over the file. The Home Assistant app uses this for it
 | `TRIAGE_SUGGEST_DAILY` | `5` | The most suggestions each language model may make in any 24 hours, by the server and its workers together |
 | `TRIAGE_NEW_HOURS` | `24` | How long an issue stays [new](/issues#states) after it's first seen |
 | `TRIAGE_QUIET_HOURS` | `72` | How long an issue goes without events before it's [quiet](/issues#states), and how long it stays regressed |
+| `TRIAGE_EVENT_DAYS` | `90` | How many days the server keeps events. Older ones [expire](/setup/server#old-events) every day, except the latest 5 of each issue's for each fingerprint, and still count towards their issues. `0` keeps every event |
 | `TRIAGE_LANGUAGE` | `en` | The web UI's [language](/languages), such as `de` or `pt-BR` |
 | `TRIAGE_COLLECT_CORE` | `false` (`true` in the Home Assistant app) | Collect Home Assistant Core's errors and warnings from the host journal, as the host `home-assistant`. Only in the [Home Assistant app](/setup/server#home-assistant) |
 | `TRIAGE_COLLECT_SUPERVISOR` | `false` (`true` in the Home Assistant app) | Collect the Home Assistant Supervisor's errors and warnings from the host journal, as the host `home-assistant`. Only in the [Home Assistant app](/setup/server#home-assistant) |

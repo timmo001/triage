@@ -33,6 +33,10 @@ configuration:
     name: 问题变为已平息前的小时数
     description: >-
       问题在没有事件多久后变为已平息。已解决的问题再次出现时，也会在这段时间内保持已复发状态。
+  event_days:
+    name: 事件保留天数
+    description: >-
+      服务器保留事件的时间。较旧的事件每天删除，但每个问题的每个指纹保留最新的 5 个，删除的事件仍计入其问题。设为 0 则保留所有事件。
   # Home Assistant shows the language codes as they are, so the description
   # names them. Keep the language names in their own languages.
   language:

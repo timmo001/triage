@@ -40,6 +40,12 @@ configuration:
       Wie lange ein Problem ohne Ereignisse bleiben kann, bevor es als ruhig
       gilt. Ein gelöstes Problem, das zurückkehrt, bleibt so lange auch
       „wieder aufgetreten“.
+  event_days:
+    name: Tage, die Ereignisse behalten werden
+    description: >-
+      Wie lange der Server Ereignisse behält. Ältere werden täglich gelöscht,
+      außer den letzten 5 jedes Problems pro Fingerabdruck, und zählen weiter
+      zu ihren Problemen. 0 behält alle Ereignisse.
   # Home Assistant shows the language codes as they are, so the description
   # names them. Keep the language names in their own languages.
   language:

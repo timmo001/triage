@@ -34,6 +34,10 @@ configuration:
     name: 問題が沈静になるまでの時間
     description: >-
       イベントのない状態がどれだけ続くと問題が沈静になるかです。解決済みの問題が再び発生した場合も、この時間は再発のままになります。
+  event_days:
+    name: イベントを保持する日数
+    description: >-
+      サーバーがイベントを保持する期間です。古いイベントは毎日削除されますが、各問題のフィンガープリントごとに最新の 5 件は残り、削除されたものも問題の件数には含まれ続けます。0 にするとすべてのイベントを保持します。
   # Home Assistant shows the language codes as they are, so the description
   # names them. Keep the language names in their own languages.
   language:

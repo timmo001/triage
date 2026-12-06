@@ -52,6 +52,7 @@ options:
   suggest_daily: 5
   new_hours: 24
   quiet_hours: 72
+  event_days: 90
   language: en
   collect_core: true
   collect_supervisor: true
@@ -66,6 +67,7 @@ schema:
   suggest_daily: int(0,)
   new_hours: int(1,)
   quiet_hours: int(1,)
+  event_days: int(0,)
   language: list(en|de|es|fr|it|ja|nl|pl|pt-BR|zh-Hans)
   collect_core: bool
   collect_supervisor: bool

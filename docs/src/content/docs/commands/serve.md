@@ -28,6 +28,7 @@ FLAGS
   --hide-sidebar               Hide Home Assistant's sidebar and header around the web UI on the ingress port, with a button in the UI's header to show the sidebar. Off unless set
   --decide-daily integer       The most issues each decision model may decide on in any 24 hours, here with --decide or by workers
   --suggest-daily integer      The most suggestions each language model may make in any 24 hours, here with --suggest or by workers
+  --event-days integer         How many days the server keeps events for. Older ones expire every day, except the latest 5 of each issue's for each fingerprint, and still count towards their issues. 0 keeps every event
   --language string            The web UI's language: de, en, es, fr, it, ja, nl, pl, pt-BR, zh-Hans
   --collect-core               Collect Home Assistant Core's errors and warnings from the host journal, as the host home-assistant, in a Home Assistant app with journald. Off unless set
   --collect-supervisor         Collect the Home Assistant Supervisor's errors and warnings from the host journal, as the host home-assistant, in a Home Assistant app with journald. Off unless set
