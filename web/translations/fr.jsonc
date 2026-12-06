@@ -213,6 +213,7 @@
   "issue.loadingEvents": "Chargement des événements",
   "issue.noEvents": "Aucun événement.",
   "issue.loadMoreFailed": "Impossible de charger d’autres événements.",
+  "issue.expired": "{events} plus anciens que ceux-ci ont expiré. Ils comptent toujours pour ce problème.",
   // When a decision was made. {ago} is a relative time, such as "3 days ago",
   // and {events} is the events message, for how many the issue had then.
   "issue.agoAt": "{ago}, à {events}",

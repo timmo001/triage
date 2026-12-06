@@ -193,6 +193,7 @@
   "issue.loadingEvents": "イベントを読み込み中",
   "issue.noEvents": "イベントはありません。",
   "issue.loadMoreFailed": "さらにイベントを読み込めませんでした。",
+  "issue.expired": "これより古い{events}は期限切れになりました。この問題の件数には含まれ続けます。",
   // When a decision was made. {ago} is a relative time, such as "3 days ago",
   // and {events} is the events message, for how many the issue had then.
   "issue.agoAt": "{ago}、{events}の時点",

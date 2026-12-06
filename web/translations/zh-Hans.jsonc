@@ -193,6 +193,7 @@
   "issue.loadingEvents": "正在加载事件",
   "issue.noEvents": "没有事件。",
   "issue.loadMoreFailed": "无法加载更多事件。",
+  "issue.expired": "比这些更早的{events}已过期，但仍计入此问题。",
   // When a decision was made. {ago} is a relative time, such as "3 days ago",
   // and {events} is the events message, for how many the issue had then.
   "issue.agoAt": "{ago}，当时 {events}",

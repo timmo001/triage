@@ -221,6 +221,10 @@
   "issue.loadingEvents": "Loading events",
   "issue.noEvents": "No events.",
   "issue.loadMoreFailed": "Couldn't load more events.",
+  // Under the last event, once all are loaded. The server deletes old events
+  // but keeps counting them. {events} is the events message, such as "40
+  // events".
+  "issue.expired": "{events} older than these expired. They still count towards this issue.",
   // When a decision was made. {ago} is a relative time, such as "3 days ago",
   // and {events} is the events message, for how many the issue had then.
   "issue.agoAt": "{ago}, at {events}",

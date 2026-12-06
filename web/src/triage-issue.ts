@@ -753,9 +753,21 @@ export class TriageIssue extends LitElement {
       onSuccess: ({ value }) =>
         this.#renderEventList(
           value.items,
-          value.done ? nothing : renderEventSkeletons(2),
+          value.done ? this.#renderExpired() : renderEventSkeletons(2),
         ),
     });
+  }
+
+  /** Under the last stored event, how many older ones expired. */
+  #renderExpired() {
+    const expired =
+      AsyncResult.getOrElse(this.#detail.value, () => undefined)?.expired ?? 0;
+
+    return expired > 0
+      ? html`<p class="muted-text">
+          ${t("issue.expired", { events: eventCount(expired) })}
+        </p>`
+      : nothing;
   }
 
   /** Keeps the events already loaded when a later page fails. */

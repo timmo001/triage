@@ -205,6 +205,7 @@
   "issue.loadingEvents": "Gebeurtenissen laden",
   "issue.noEvents": "Geen gebeurtenissen.",
   "issue.loadMoreFailed": "Kon niet meer gebeurtenissen laden.",
+  "issue.expired": "{events} ouder dan deze zijn verlopen. Ze tellen nog mee voor dit probleem.",
   // When a decision was made. {ago} is a relative time, such as "3 days ago",
   // and {events} is the events message, for how many the issue had then.
   "issue.agoAt": "{ago}, bij {events}",

@@ -144,6 +144,7 @@ export type Key =
   | "issue.loadingEvents"
   | "issue.noEvents"
   | "issue.loadMoreFailed"
+  | "issue.expired"
   | "issue.agoAt"
   | "issue.stackTrace"
   | "issue.breadcrumbs"

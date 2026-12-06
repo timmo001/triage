@@ -218,6 +218,7 @@
   "issue.loadingEvents": "Wczytywanie zdarzeń",
   "issue.noEvents": "Brak zdarzeń.",
   "issue.loadMoreFailed": "Nie udało się wczytać kolejnych zdarzeń.",
+  "issue.expired": "Starsze niż te ({events}) wygasły. Nadal liczą się do tego problemu.",
   // When a decision was made. {ago} is a relative time, such as "3 days ago",
   // and {events} is the events message, for how many the issue had then.
   "issue.agoAt": "{ago}, przy {events}",
