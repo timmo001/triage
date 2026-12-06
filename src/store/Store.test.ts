@@ -780,6 +780,117 @@ describe("Store", () => {
     expect(result.other).toBeInstanceOf(FingerprintNotFound);
   });
 
+  test("expires old events past the latest few, and merges and unmerges still add up", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const old = Date.now() - 100 * day;
+
+    const crash = (id: string, timestamp: number, top: string, host: string) =>
+      Event.Event.cases.Crash.make({
+        id,
+        host,
+        source: "journal",
+        timestamp,
+        severity: "crit",
+        message: "dumped core",
+        executable: "/usr/bin/zsh",
+        signal: "SIGSEGV",
+        frames: [{ function: top }],
+      });
+
+    const a = Issue.fromEvent(crash("a", 0, "a", "desktop"));
+    const b = Issue.fromEvent(crash("b", 0, "b", "desktop"));
+
+    const result = await Effect.gen(function* () {
+      const store = yield* Store;
+
+      // The oldest two of each fingerprint expire, but for a3, which a
+      // suggestion was based on. a1 and a2 are the laptop's only events.
+      yield* store.add([
+        ...[1, 2].map((n) => crash(`a${n}`, old + n, "a", "laptop")),
+        ...[3, 4, 5, 6, 7, 8].map((n) =>
+          crash(`a${n}`, old + n, "a", "desktop"),
+        ),
+        ...[1, 2, 3, 4, 5, 6, 7].map((n) =>
+          crash(`b${n}`, old + 10 + n, "b", "desktop"),
+        ),
+      ]);
+      yield* store.saveSuggestion(
+        {
+          issueId: a.id,
+          model: "test/model",
+          issueCount: 8,
+          text: "Fix it",
+          evidence: JSON.stringify([{ host: "desktop", id: "a3" }]),
+        },
+        "cli",
+      );
+      yield* store.merge([a.id, b.id], "cli");
+
+      const expired = yield* store.expire(Date.now() - 90 * day);
+      const again = yield* store.expire(Date.now() - 90 * day);
+
+      const review = Option.getOrThrow(yield* store.review(a.id, 20));
+
+      const page = Option.getOrThrow(
+        yield* store.events(a.id, { limit: 50, offset: 0 }),
+      );
+
+      const laptop = yield* store.issues({ limit: 10, host: ["laptop"] });
+
+      const unmerged = yield* store.unmerge(a.id, b.fingerprint, "cli");
+      const split = yield* store.issues({ limit: 10 });
+
+      yield* store.merge([a.id, b.id], "cli");
+
+      return {
+        expired,
+        again,
+        review,
+        page,
+        laptop: laptop.map((issue) => issue.id),
+        unmerged,
+        split: split.map((issue) => [issue.id, issue.count]),
+        merged: (yield* store.issues({ limit: 10 })).map((issue) => [
+          issue.id,
+          issue.count,
+          issue.firstSeen,
+        ]),
+        hosts: yield* store.hosts,
+      };
+    }).pipe(Effect.provide(Store.layerFile(":memory:")), Effect.runPromise);
+
+    expect(result.expired).toBe(4);
+    expect(result.again).toBe(0);
+
+    expect(result.review.issue.count).toBe(15);
+    expect(result.review.issue.firstSeen).toBe(old + 1);
+    expect(result.review.expired).toBe(4);
+    expect(result.review.fingerprints).toEqual([
+      { fingerprint: a.fingerprint, count: 8 },
+      { fingerprint: b.fingerprint, count: 7 },
+    ]);
+    expect(result.review.hosts).toEqual([
+      { host: "desktop", count: 13, firstSeen: old + 3, lastSeen: old + 17 },
+      { host: "laptop", count: 2, firstSeen: old + 1, lastSeen: old + 2 },
+    ]);
+    expect(result.page.total).toBe(11);
+    expect(result.page.expired).toBe(4);
+    expect(result.page.events.map((event) => event.id)).not.toContain("a1");
+    expect(result.page.events.map((event) => event.id)).toContain("a3");
+    expect(result.laptop).toEqual([a.id]);
+
+    expect(result.unmerged).toBe(b.id);
+    expect(result.split).toEqual([
+      [b.id, 7],
+      [a.id, 8],
+    ]);
+    expect(result.merged).toEqual([[a.id, 15, old + 1]]);
+    expect(result.hosts).toEqual([
+      { host: "desktop", events: 13, issues: 1, lastSeen: old + 17 },
+      { host: "laptop", events: 2, issues: 1, lastSeen: old + 2 },
+    ]);
+  });
+
   describe("rules", () => {
     const now = Date.now();
 
@@ -879,6 +990,47 @@ describe("Store", () => {
       expect(result.counts).toEqual({
         [crashIssue.id]: 2,
         [unitIssue.id]: 2,
+      });
+    });
+
+    test("unmerging joined failures after some expired sends their counts back too", async () => {
+      const day = 24 * 60 * 60 * 1000;
+      const old = now - 100 * day;
+
+      const result = await Effect.gen(function* () {
+        const store = yield* Store;
+
+        // Six crashes and the failures they caused, a minute apart, so one of
+        // each expires.
+        yield* store.add(
+          [0, 1, 2, 3, 4, 5].flatMap((n) => [
+            crash(`c${n}`, old + n * 60_000),
+            failure(`f${n}`, old + n * 60_000 + 10),
+          ]),
+        );
+
+        const expired = yield* store.expire(now - 90 * day);
+
+        const fingerprints = Option.map(
+          yield* store.review(crashIssue.id, 10),
+          (review) => review.fingerprints,
+        );
+
+        yield* store.unmerge(crashIssue.id, unitIssue.fingerprint, "cli");
+
+        return { expired, fingerprints, counts: yield* counts };
+      }).pipe(Effect.provide(Store.layerFile(":memory:")), Effect.runPromise);
+
+      expect(result.expired).toBe(2);
+      expect(result.fingerprints).toEqual(
+        Option.some([
+          { fingerprint: crashIssue.fingerprint, count: 6 },
+          { fingerprint: unitIssue.fingerprint, count: 6, rule: "cause" },
+        ]),
+      );
+      expect(result.counts).toEqual({
+        [crashIssue.id]: 6,
+        [unitIssue.id]: 6,
       });
     });
 

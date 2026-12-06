@@ -236,6 +236,13 @@ export const IssueDetail = Schema.Struct({
   warnings: Schema.Array(IssueWarning).pipe(
     Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
   ),
+  /**
+   * How many of the issue's older events expired: they still count towards
+   * it, but aren't stored any more. Older servers don't send this.
+   */
+  expired: Schema.Int.pipe(
+    Schema.withDecodingDefaultTypeKey(Effect.succeed(0)),
+  ),
 });
 
 export interface IssueDetail extends Schema.Schema.Type<typeof IssueDetail> {}
@@ -248,8 +255,15 @@ export const maxEventPage = 500;
 
 /** A page of an issue's events, newest first. */
 export const IssueEvents = Schema.Struct({
-  /** How many events the issue has in all. */
+  /** How many of the issue's events are still stored, to page through. */
   total: Schema.Int,
+  /**
+   * How many older events expired: they still count towards the issue, but
+   * aren't stored any more. Missing from servers before expiry.
+   */
+  expired: Schema.Int.pipe(
+    Schema.withDecodingDefaultTypeKey(Effect.succeed(0)),
+  ),
   events: Schema.Array(Event),
 });
 

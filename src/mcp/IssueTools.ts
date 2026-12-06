@@ -93,7 +93,7 @@ const GetIssue = Tool.make("get_issue", {
   .annotate(Tool.OpenWorld, false);
 
 const GetIssueEvents = Tool.make("get_issue_events", {
-  description: `Read a page of a triage issue's events, newest first, to see every occurrence of it. Start at offset 0 and pass nextOffset back until it's missing.`,
+  description: `Read a page of a triage issue's events, newest first, to see every occurrence of it that's still stored. Start at offset 0 and pass nextOffset back until it's missing. The server expires old events past each fingerprint's latest few; expired says how many, and they still count towards the issue.`,
   parameters: Schema.Struct({
     issue: IssueParameter,
     offset: Schema.Int.pipe(
@@ -106,8 +106,10 @@ const GetIssueEvents = Tool.make("get_issue_events", {
     }),
   }),
   success: Schema.Struct({
-    /** How many events the issue has in all. */
+    /** How many of the issue's events are still stored. */
     total: Schema.Int,
+    /** How many older events expired, which still count towards the issue. */
+    expired: Schema.Int,
     offset: Schema.Int,
     events: Schema.Array(Event.Event),
     /** The offset of the next page, missing on the last one. */
@@ -274,6 +276,7 @@ export const IssueToolsLayer = IssueTools.toLayer(
 
         return {
           total: page.total,
+          expired: page.expired,
           offset: start,
           events: page.events,
           ...(page.events.length > 0 &&

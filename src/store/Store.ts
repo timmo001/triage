@@ -450,8 +450,12 @@ const absorb = Effect.fnUntraced(function* (from: string, to: string) {
   yield* sql`INSERT INTO issue_redirects ${sql.insert({ id: from, issue_id: to })}`;
 });
 
-/** Count an issue's events again, after some moved in or out. */
-const recountIssue = Effect.fnUntraced(function* (id: string) {
+/**
+ * Count an issue's events again from the events table alone, for the
+ * migrations up to `0023_rules`, which run before any event can expire and
+ * before `event_tallies` exists.
+ */
+const recountFromEvents = Effect.fnUntraced(function* (id: string) {
   const sql = yield* SqlClient.SqlClient;
 
   yield* sql`
@@ -461,6 +465,79 @@ const recountIssue = Effect.fnUntraced(function* (id: string) {
       count = (SELECT COUNT(*) FROM events WHERE issue_id = ${id})
     WHERE id = ${id}
   `;
+});
+
+/**
+ * Count an issue's events again, after some moved in or out: those still
+ * stored and the tallies of those that expired.
+ */
+const recountIssue = Effect.fnUntraced(function* (id: string) {
+  const sql = yield* SqlClient.SqlClient;
+
+  yield* sql`
+    UPDATE issues SET
+      first_seen = coalesce((
+        SELECT MIN(seen) FROM (
+          SELECT MIN(timestamp) AS seen FROM events WHERE issue_id = ${id}
+          UNION ALL
+          SELECT MIN(first_seen) FROM event_tallies WHERE issue_id = ${id}
+        )
+      ), first_seen),
+      last_seen = coalesce((
+        SELECT MAX(seen) FROM (
+          SELECT MAX(timestamp) AS seen FROM events WHERE issue_id = ${id}
+          UNION ALL
+          SELECT MAX(last_seen) FROM event_tallies WHERE issue_id = ${id}
+        )
+      ), last_seen),
+      count = (SELECT COUNT(*) FROM events WHERE issue_id = ${id})
+        + (SELECT coalesce(SUM(count), 0) FROM event_tallies WHERE issue_id = ${id})
+    WHERE id = ${id}
+  `;
+});
+
+/**
+ * Move the tallies of an issue's expired events to another issue, adding them
+ * to any it has. Only one fingerprint's when given, only those a rule joined
+ * with `ruledOnly`, and no longer joined by their rule with `clearRule`, just
+ * like the events still stored. Returns how many tallies moved.
+ */
+const moveTallies = Effect.fnUntraced(function* (move: {
+  readonly from: string;
+  readonly to: string;
+  readonly fingerprint?: string | undefined;
+  readonly ruledOnly?: boolean | undefined;
+  readonly clearRule?: boolean | undefined;
+}) {
+  const sql = yield* SqlClient.SqlClient;
+
+  const where = sql.and([
+    sql`issue_id = ${move.from}`,
+    ...(move.fingerprint === undefined
+      ? []
+      : [sql`fingerprint = ${move.fingerprint}`]),
+    ...(move.ruledOnly === true ? [sql`rule != ''`] : []),
+  ]);
+
+  const rule = move.clearRule === true ? sql`''` : sql`rule`;
+
+  yield* sql`
+    INSERT INTO event_tallies (issue_id, fingerprint, host, rule, count,
+      first_seen, last_seen)
+    SELECT ${move.to}, fingerprint, host, ${rule}, SUM(count), MIN(first_seen),
+      MAX(last_seen)
+    FROM event_tallies WHERE ${where}
+    GROUP BY fingerprint, host, ${rule}
+    ON CONFLICT (issue_id, fingerprint, host, rule) DO UPDATE SET
+      count = count + excluded.count,
+      first_seen = min(first_seen, excluded.first_seen),
+      last_seen = max(last_seen, excluded.last_seen)
+  `;
+
+  const moved =
+    yield* sql`DELETE FROM event_tallies WHERE ${where} RETURNING 1`;
+
+  return moved.length;
 });
 
 const decodeEvent = Schema.decodeUnknownEffect(EventJson);
@@ -841,7 +918,7 @@ export const mergeBursts = Effect.fnUntraced(function* () {
       yield* absorb(id, kept);
     }
 
-    yield* recountIssue(kept);
+    yield* recountFromEvents(kept);
     yield* sql`
       UPDATE issues SET
         status = ${status.status},
@@ -1516,10 +1593,33 @@ const migrationSteps = {
     }
 
     for (const id of moves.touched) {
-      yield* recountIssue(id);
+      yield* recountFromEvents(id);
     }
 
     yield* mergeBursts();
+  }),
+  // Events older than the server keeps expire, past a few of each issue's
+  // latest for each fingerprint. What they added to an issue stays in a tally
+  // per fingerprint, host and the rule they joined by, if any, so counts,
+  // first and last seen, hosts, merges and unmerges still add up. The rule is
+  // '' rather than null so it can be part of the key.
+  "0024_event_tallies": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+
+    yield* sql`
+      CREATE TABLE event_tallies (
+        issue_id TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        host TEXT NOT NULL,
+        rule TEXT NOT NULL DEFAULT '',
+        count INTEGER NOT NULL,
+        first_seen INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL,
+        PRIMARY KEY (issue_id, fingerprint, host, rule)
+      )
+    `;
+
+    yield* sql`CREATE INDEX event_tallies_host ON event_tallies (host)`;
   }),
 };
 
@@ -1546,6 +1646,15 @@ const pruneGrace = 60 * 60 * 1000;
 const firstPrune = "10 minutes";
 
 const pruneEvery = "1 day";
+
+/** How many of each issue's latest events for each fingerprint never expire. */
+export const keptSamples = 5;
+
+/**
+ * How many expired events one transaction folds into tallies and deletes, so
+ * an expiry never holds the database for long.
+ */
+const expireBatch = 5000;
 
 const warningKey = (warning: Warning.Warning) =>
   JSON.stringify([
@@ -1702,6 +1811,15 @@ export class Store extends Context.Service<
      * every day while the store is open.
      */
     pruneRedactions(before: number): Effect.Effect<number, StoreError>;
+    /**
+     * Expire events from before `before`, keeping the latest few of each
+     * issue's for each fingerprint and those a suggestion was based on. What
+     * they added to their issue's counts, first and last seen and hosts stays
+     * in a tally. Then gives the freed space back to the disk, switching the
+     * database to incremental auto-vacuum the first time. Returns how many
+     * events expired.
+     */
+    expire(before: number): Effect.Effect<number, StoreError>;
     /**
      * Store events, warnings and the cursor after them together, so a source
      * never skips or double counts them. Warnings add to the counts so far,
@@ -2081,6 +2199,107 @@ export class Store extends Context.Service<
         }
 
         return unheld.length;
+      },
+      Effect.mapError((cause) => new StoreError({ cause })),
+    );
+
+    /**
+     * Fold up to a batch of an issue's events from before `before` into
+     * tallies and delete them, leaving its latest few for each fingerprint
+     * and those any suggestion was based on. Returns how many expired.
+     */
+    const expireSome = Effect.fnUntraced(function* (
+      issueId: string,
+      before: number,
+    ) {
+      const rows = yield* sql<{ row: number }>`
+        WITH evidence AS (
+          SELECT host, id FROM (
+            SELECT json_extract(value, '$.host') AS host,
+              json_extract(value, '$.id') AS id
+            FROM suggestions, json_each(suggestions.evidence)
+          )
+          -- A null would make NOT IN below match nothing
+          WHERE host IS NOT NULL AND id IS NOT NULL
+        )
+        SELECT row FROM (
+          SELECT rowid AS row, host, id, timestamp, ROW_NUMBER() OVER (
+            PARTITION BY fingerprint ORDER BY timestamp DESC, rowid DESC
+          ) AS latest
+          FROM events WHERE issue_id = ${issueId}
+        )
+        WHERE latest > ${keptSamples} AND timestamp < ${before}
+          AND (host, id) NOT IN (SELECT host, id FROM evidence)
+        LIMIT ${expireBatch}
+      `;
+
+      for (const chunk of chunks(rows.map(({ row }) => row))) {
+        yield* sql`
+          INSERT INTO event_tallies (issue_id, fingerprint, host, rule, count,
+            first_seen, last_seen)
+          SELECT issue_id, fingerprint, host, coalesce(rule, ''), COUNT(*),
+            MIN(timestamp), MAX(timestamp)
+          FROM events WHERE ${sql.in("rowid", chunk)}
+          GROUP BY issue_id, fingerprint, host, coalesce(rule, '')
+          ON CONFLICT (issue_id, fingerprint, host, rule) DO UPDATE SET
+            count = count + excluded.count,
+            first_seen = min(first_seen, excluded.first_seen),
+            last_seen = max(last_seen, excluded.last_seen)
+        `;
+        yield* sql`DELETE FROM events WHERE ${sql.in("rowid", chunk)}`;
+      }
+
+      return rows.length;
+    }, sql.withTransaction);
+
+    /**
+     * Give space freed by deleted rows back to the disk. The first time, switch
+     * the database to incremental auto-vacuum, which takes rewriting it once.
+     */
+    const freeSpace = Effect.gen(function* () {
+      const [mode] = yield* sql<{ auto_vacuum: number }>`PRAGMA auto_vacuum`;
+
+      // 2 is incremental
+      if (mode?.auto_vacuum === 2) {
+        yield* sql`PRAGMA incremental_vacuum`;
+
+        return;
+      }
+
+      yield* Effect.logInfo(
+        "Switching the database to incremental auto-vacuum, which rewrites it once",
+      );
+      yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
+      yield* sql`VACUUM`;
+    });
+
+    const expire = Effect.fn("Store.expire")(
+      function* (before: number) {
+        // Issues keep their latest events past `before`, so this lists them
+        // every time, but each one's check after that reads only its own.
+        const issues = yield* sql<{ issue_id: string }>`
+          SELECT DISTINCT issue_id FROM events WHERE timestamp < ${before}
+        `;
+
+        let expired = 0;
+
+        for (const { issue_id } of issues) {
+          while (true) {
+            const count = yield* expireSome(issue_id, before);
+
+            expired += count;
+
+            if (count < expireBatch) {
+              break;
+            }
+          }
+        }
+
+        if (expired > 0) {
+          yield* freeSpace;
+        }
+
+        return expired;
       },
       Effect.mapError((cause) => new StoreError({ cause })),
     );
@@ -2587,11 +2806,15 @@ export class Store extends Context.Service<
         ...(filters.host === undefined || filters.host.length === 0
           ? []
           : [
-              sql`EXISTS (
+              sql`(EXISTS (
                 SELECT 1 FROM events
                 WHERE events.issue_id = issues.id
                   AND events.host IN ${sql.in(filters.host)}
-              )`,
+              ) OR EXISTS (
+                SELECT 1 FROM event_tallies
+                WHERE event_tallies.issue_id = issues.id
+                  AND event_tallies.host IN ${sql.in(filters.host)}
+              ))`,
             ]),
         ...(filters.kind === undefined || filters.kind.length === 0
           ? []
@@ -2610,8 +2833,12 @@ export class Store extends Context.Service<
         ) AS worth, (
           SELECT worth FROM labels WHERE labels.issue_id = issues.id
         ) AS label, (
-          SELECT json_group_array(DISTINCT host) FROM events
-          WHERE events.issue_id = issues.id
+          SELECT json_group_array(host) FROM (
+            SELECT host FROM events WHERE events.issue_id = issues.id
+            UNION
+            SELECT host FROM event_tallies
+            WHERE event_tallies.issue_id = issues.id
+          )
         ) AS hosts, CASE
           WHEN status != 'open' THEN status
           WHEN regressed_at IS NOT NULL
@@ -2722,16 +2949,27 @@ export class Store extends Context.Service<
 
     // The distinct issue and host pairs come from the index on them, and
     // each host's count and latest event from the index on host and time,
-    // so no event itself is read.
+    // so no event itself is read. Expired events count through their tallies.
     const listHosts = SqlSchema.findAll({
       Request: Schema.Void,
       Result: HostRow,
       execute: () => sql`
         SELECT host,
-          (SELECT COUNT(*) FROM events WHERE events.host = pairs.host) AS events,
+          (SELECT COUNT(*) FROM events WHERE events.host = pairs.host)
+            + (SELECT coalesce(SUM(count), 0) FROM event_tallies
+              WHERE event_tallies.host = pairs.host) AS events,
           COUNT(*) AS issues,
-          (SELECT MAX(timestamp) FROM events WHERE events.host = pairs.host) AS last_seen
-        FROM (SELECT DISTINCT issue_id, host FROM events) AS pairs
+          (SELECT MAX(seen) FROM (
+            SELECT MAX(timestamp) AS seen FROM events WHERE events.host = pairs.host
+            UNION ALL
+            SELECT MAX(last_seen) FROM event_tallies
+            WHERE event_tallies.host = pairs.host
+          )) AS last_seen
+        FROM (
+          SELECT DISTINCT issue_id, host FROM events
+          UNION
+          SELECT issue_id, host FROM event_tallies
+        ) AS pairs
         GROUP BY host ORDER BY last_seen DESC
       `,
     });
@@ -2753,12 +2991,34 @@ export class Store extends Context.Service<
       Request: Schema.String,
       Result: HostCountRow,
       execute: (id) => sql`
-        SELECT host, COUNT(*) AS count, MIN(timestamp) AS first_seen,
-          MAX(timestamp) AS last_seen
-        FROM events WHERE issue_id = ${id}
+        SELECT host, SUM(count) AS count, MIN(first_seen) AS first_seen,
+          MAX(last_seen) AS last_seen
+        FROM (
+          SELECT host, COUNT(*) AS count, MIN(timestamp) AS first_seen,
+            MAX(timestamp) AS last_seen
+          FROM events WHERE issue_id = ${id}
+          GROUP BY host
+          UNION ALL
+          SELECT host, count, first_seen, last_seen
+          FROM event_tallies WHERE issue_id = ${id}
+        )
         GROUP BY host ORDER BY count DESC, host
       `,
     });
+
+    /**
+     * How many of an issue's events have each fingerprint and rule, stored
+     * or expired, with the rule null for events no rule joined.
+     */
+    const countedByFingerprint = (id: string) => sql`
+      SELECT fingerprint, rule, COUNT(*) AS count FROM events
+      WHERE issue_id = ${id}
+      GROUP BY fingerprint, rule
+      UNION ALL
+      SELECT fingerprint, nullif(rule, ''), SUM(count) FROM event_tallies
+      WHERE issue_id = ${id}
+      GROUP BY fingerprint, rule
+    `;
 
     /** An issue's ID, or the ID of the issue it was merged into. */
     const target = (id: string) =>
@@ -2782,6 +3042,15 @@ export class Store extends Context.Service<
         sql`SELECT data FROM events WHERE issue_id = ${id} ORDER BY timestamp DESC, host, id LIMIT ${limit} OFFSET ${offset}`,
     });
 
+    /** How many of an issue's events are still stored, not expired. */
+    const storedEvents = Effect.fnUntraced(function* (id: string) {
+      const [stored] = yield* sql<{ count: number }>`
+        SELECT COUNT(*) AS count FROM events WHERE issue_id = ${id}
+      `;
+
+      return stored?.count ?? 0;
+    });
+
     const decodeWarnings = Schema.decodeUnknownEffect(Schema.Array(WarningRow));
 
     /** The warnings an issue's program logged on the hosts it happened on. */
@@ -2801,7 +3070,11 @@ export class Store extends Context.Service<
           yield* sql`
             SELECT * FROM warnings
             WHERE ${ofPrograms(programs)}
-              AND host IN (SELECT DISTINCT host FROM events WHERE issue_id = ${id})
+              AND host IN (
+                SELECT host FROM events WHERE issue_id = ${id}
+                UNION
+                SELECT host FROM event_tallies WHERE issue_id = ${id}
+              )
             ORDER BY last_seen DESC
             LIMIT 1000
           `,
@@ -2818,11 +3091,13 @@ export class Store extends Context.Service<
         }
 
         const rows = yield* issueEvents({ id: row.value.id, limit, offset: 0 });
+        const stored = yield* storedEvents(row.value.id);
 
         return Option.some({
           issue: toIssue(row.value, yield* Clock.currentTimeMillis, windows),
           events: rows.map((event) => event.data),
           warnings: yield* warningsFor(row.value.id),
+          expired: Math.max(row.value.count - stored, 0),
         });
       },
       Effect.mapError((cause) => new StoreError({ cause })),
@@ -2838,8 +3113,11 @@ export class Store extends Context.Service<
 
         const rows = yield* issueEvents({ ...page, id: row.value.id });
 
+        const total = yield* storedEvents(row.value.id);
+
         return Option.some<Api.IssueEvents>({
-          total: row.value.count,
+          total,
+          expired: Math.max(row.value.count - total, 0),
           events: rows.map((event) => event.data),
         });
       },
@@ -2879,7 +3157,8 @@ export class Store extends Context.Service<
       `,
     });
 
-    // The fingerprints an issue owns, then those of events a rule brought in.
+    // The fingerprints an issue owns, then those of events a rule brought in,
+    // counting expired events through their tallies.
     const listFingerprints = SqlSchema.findAll({
       Request: Schema.String,
       Result: Schema.Struct({
@@ -2888,16 +3167,16 @@ export class Store extends Context.Service<
         rule: Schema.NullOr(Api.JoinRule),
       }),
       execute: (id) => sql`
+        WITH counted AS (${countedByFingerprint(id)})
         SELECT fingerprint, count, rule FROM (
           SELECT fingerprint, (
-            SELECT COUNT(*) FROM events
-            WHERE events.issue_id = ${id}
-              AND events.fingerprint = issue_fingerprints.fingerprint
+            SELECT coalesce(SUM(count), 0) FROM counted
+            WHERE counted.fingerprint = issue_fingerprints.fingerprint
           ) AS count, rule
           FROM issue_fingerprints WHERE issue_id = ${id}
           UNION ALL
-          SELECT fingerprint, COUNT(*) AS count, MIN(rule) AS rule FROM events
-          WHERE issue_id = ${id} AND rule IS NOT NULL
+          SELECT fingerprint, SUM(count) AS count, MIN(rule) AS rule FROM counted
+          WHERE rule IS NOT NULL
             AND fingerprint NOT IN (
               SELECT fingerprint FROM issue_fingerprints WHERE issue_id = ${id}
             )
@@ -3380,6 +3659,7 @@ export class Store extends Context.Service<
 
         for (const { id } of rest) {
           yield* absorb(id, kept.id);
+          yield* moveTallies({ from: id, to: kept.id });
         }
 
         yield* sql`
@@ -3387,14 +3667,12 @@ export class Store extends Context.Service<
             fingerprint = ${cause.fingerprint},
             kind = ${cause.kind},
             title = ${cause.title},
-            first_seen = (SELECT MIN(timestamp) FROM events WHERE issue_id = ${kept.id}),
-            last_seen = (SELECT MAX(timestamp) FROM events WHERE issue_id = ${kept.id}),
-            count = (SELECT COUNT(*) FROM events WHERE issue_id = ${kept.id}),
             status = ${merged.status},
             resolved_at = ${merged.resolvedAt},
             regressed_at = ${merged.regressedAt}
           WHERE id = ${kept.id}
         `;
+        yield* recountIssue(kept.id);
 
         const ids = rest.map((row) => row.id);
 
@@ -3451,7 +3729,15 @@ export class Store extends Context.Service<
         RETURNING id
       `;
 
-      if (moved.length === 0) {
+      const tallied = yield* moveTallies({
+        from: source.id,
+        to: owner.issue_id,
+        fingerprint,
+        ruledOnly: true,
+        clearRule: true,
+      });
+
+      if (moved.length === 0 && tallied === 0) {
         return Option.none<string>();
       }
 
@@ -3495,10 +3781,10 @@ export class Store extends Context.Service<
         const source = row.value;
 
         const owned = yield* sql<{ fingerprint: string; events: number }>`
+          WITH counted AS (${countedByFingerprint(source.id)})
           SELECT fingerprint, (
-            SELECT COUNT(*) FROM events
-            WHERE events.issue_id = ${source.id}
-              AND events.fingerprint = issue_fingerprints.fingerprint
+            SELECT coalesce(SUM(count), 0) FROM counted
+            WHERE counted.fingerprint = issue_fingerprints.fingerprint
           ) AS events
           FROM issue_fingerprints WHERE issue_id = ${source.id}
         `;
@@ -3565,6 +3851,12 @@ export class Store extends Context.Service<
           UPDATE events SET issue_id = ${id}, rule = NULL
           WHERE issue_id = ${source.id} AND fingerprint = ${fingerprint}
         `;
+        yield* moveTallies({
+          from: source.id,
+          to: id,
+          fingerprint,
+          clearRule: true,
+        });
         yield* sql`
           UPDATE issue_fingerprints SET issue_id = ${id}, rule = NULL
           WHERE fingerprint = ${fingerprint}
@@ -3733,6 +4025,7 @@ export class Store extends Context.Service<
       pendingRedactions,
       redactionsUploaded,
       pruneRedactions,
+      expire,
       record,
       add,
       addWarnings,
