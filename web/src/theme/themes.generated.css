@@ -278,6 +278,38 @@
     --gw-shadow-m: 0 4px 12px rgb(0 0 0 / 0.24);
     --gw-shadow-l: 0 12px 32px rgb(0 0 0 / 0.36);
   }
+
+  @media (prefers-contrast: more) {
+    [data-gw-theme="triage"] {
+      --gw-color-text-secondary: oklch(42.98% 0.0016 285.98);
+      --gw-color-border-quiet: oklch(63.23% 0.0024 285.98);
+      --gw-color-border-normal: oklch(57.62% 0.0024 285.98);
+      --gw-color-border-loud: oklch(53.35% 0.0024 285.98);
+    }
+
+    [data-gw-theme="triage"][data-gw-mode="dark"] {
+      --gw-color-text-secondary: oklch(73.36% 0.0016 285.98);
+      --gw-color-border-quiet: oklch(52% 0.0041 285.98);
+      --gw-color-border-normal: oklch(57.52% 0.0041 285.98);
+      --gw-color-border-loud: oklch(61.92% 0.0041 285.98);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      [data-gw-theme="triage"]:not([data-gw-mode]) {
+        --gw-color-text-secondary: oklch(73.36% 0.0016 285.98);
+        --gw-color-border-quiet: oklch(52% 0.0041 285.98);
+        --gw-color-border-normal: oklch(57.52% 0.0041 285.98);
+        --gw-color-border-loud: oklch(61.92% 0.0041 285.98);
+      }
+    }
+
+    [data-gw-theme="triage"][data-gw-mode="darker"] {
+      --gw-color-text-secondary: oklch(72.39% 0.0016 285.98);
+      --gw-color-border-quiet: oklch(50.94% 0.0041 285.98);
+      --gw-color-border-normal: oklch(56.5% 0.0041 285.98);
+      --gw-color-border-loud: oklch(60.92% 0.0041 285.98);
+    }
+  }
 }
 
 @layer groundwork.tokens {

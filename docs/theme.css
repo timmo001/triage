@@ -19,16 +19,16 @@
   --palette-bg: oklch(97.5% 0.0024 285.98);
   --palette-surface: oklch(99.5% 0.0012 285.98);
   --palette-text: oklch(31.95% 0.0016 285.98);
-  --palette-muted: oklch(52.64% 0.0016 285.98);
-  --palette-border: oklch(89.5% 0.0024 285.98);
+  --palette-muted: oklch(42.98% 0.0016 285.98);
+  --palette-border: oklch(57.62% 0.0024 285.98);
 }
 
 .palette.dark {
   --palette-bg: oklch(14.85% 0.0041 285.98);
   --palette-surface: oklch(19.85% 0.0041 285.98);
   --palette-text: oklch(86.81% 0.0016 285.98);
-  --palette-muted: oklch(62.54% 0.0016 285.98);
-  --palette-border: oklch(28.85% 0.0041 285.98);
+  --palette-muted: oklch(73.36% 0.0016 285.98);
+  --palette-border: oklch(57.52% 0.0041 285.98);
 }
 
 /* /generated:palette-themes */
