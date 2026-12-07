@@ -8,7 +8,7 @@
 
 services:
   triage:
-    image: ghcr.io/timmo001/triage:latest@sha256:2078bc183b88e1f5a19010c9ee3517b6124ba8b89053dea3d78ee984d4ae458b
+    image: ghcr.io/timmo001/triage:latest@sha256:96b19b0ee38ec2b2ecf01e84ef69789c4ee38076de50e962f4f08d64fd6fc416
     restart: unless-stopped
     ports:
       - ${TRIAGE_PORT:-7171}:7171
