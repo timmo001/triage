@@ -7,7 +7,7 @@ import { Predicate } from "effect";
 import { themeChoices, themeOptions } from "./options.js";
 import { stateTones } from "./tones.js";
 
-const page = pageTheme({
+export const page = pageTheme({
   ...themeOptions,
   themes: themeChoices,
   tones: stateTones,

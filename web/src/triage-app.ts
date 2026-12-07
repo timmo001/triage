@@ -28,6 +28,7 @@ import type { GwThemePicker } from "@timmo001/groundwork-ui/gw-theme-picker.ts";
 import "./triage-backups.js";
 import "./triage-issue.js";
 import "./triage-issues.js";
+import "./triage-search.js";
 import "./triage-sign-in.js";
 
 /**
@@ -103,6 +104,13 @@ export class TriageApp extends LitElement {
 
       header gw-theme-picker {
         margin-left: auto;
+      }
+
+      /* The command menu takes the nav link's place where it no longer fits */
+      @media (max-width: 39.99rem) {
+        header a.nav {
+          display: none;
+        }
       }
 
       main {
@@ -190,6 +198,7 @@ export class TriageApp extends LitElement {
           </svg>
           Triage
         </a>
+        <triage-search></triage-search>
         <gw-theme-picker gallery label=${t("theme")}></gw-theme-picker>
         <a class="nav" href=${backupsHref}>
           ${icon(mdiArchiveArrowDownOutline)} ${t("backups.title")}

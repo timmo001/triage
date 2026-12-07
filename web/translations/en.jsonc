@@ -31,6 +31,29 @@
   // onto the new version by itself.
   "update.message": "Triage was updated on the server. Reload to use the new version.",
   "update.reload": "Reload",
+  // The command menu, on Ctrl+K or Cmd+K, and the header's button that opens
+  // it. Its groups, chips and actions; {count} issues need you are the new and
+  // regressed ones, {host} is a host's name, {name} a theme's and {mode} one
+  // of the modes below.
+  "search.label": "Go to",
+  "search.placeholder": "Search pages, issues, hosts and actions",
+  "search.noMatch": "No matches",
+  "search.chips": "Show only",
+  "search.pages": "Pages",
+  "search.actions": "Actions",
+  "search.link": "This issue",
+  "search.openIssue": "Open this issue",
+  "search.needYou": { "one": "{count} issue needs you", "other": "{count} issues need you" },
+  "search.showPressing": "Show only new and regressed issues",
+  "search.showWorth": "Show only issues worth fixing",
+  "search.showHost": "Show only issues on {host}",
+  "search.showAll": "Show every open issue",
+  "search.theme": "Theme: {name}",
+  "search.mode": "Mode: {mode}",
+  "search.mode.auto": "Auto",
+  "search.mode.light": "Light",
+  "search.mode.dark": "Dark",
+  "search.mode.darker": "Darker",
   // An issue's number of events, also filled into other messages as {events}.
   "events": { "one": "{count} event", "other": "{count} events" },
 

@@ -228,6 +228,15 @@ export const bulkAction = TriageApi.runtime.fn(
     ).pipe(asDefects, Effect.ensuring(Reactivity.invalidate(issuesKey))),
 );
 
+/** How many issues the command menu finds, the latest seen first. */
+const searchSize = 500;
+
+/** The latest issues in every state, for the command menu to find. */
+export const searchIssues = TriageApi.query("issues", "list", {
+  query: { limit: searchSize, sort: "lastSeen", order: "desc" },
+  reactivityKeys: issuesKey,
+});
+
 export const hosts = TriageApi.query("hosts", "list", {
   reactivityKeys: issuesKey,
 });
