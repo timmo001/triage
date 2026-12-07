@@ -9,7 +9,7 @@
     "lint:lit": "lit-analyzer \"src/**/*.ts\" --strict --maxNodeModuleImportDepth 3"
   },
   "dependencies": {
-    "@effect/platform-browser": "4.2.0",
+    "@effect/platform-browser": "4.2.1",
     "@mdi/js": "7.4.47",
     "@tanstack/lit-table": "9.3.1",
     "@tanstack/lit-virtual": "3.15.9",
@@ -18,7 +18,7 @@
     "@timmo001/groundwork-tokens": "0.56.0",
     "@timmo001/groundwork-ui": "0.56.0",
     "dompurify": "3.5.1",
-    "effect": "4.2.0",
+    "effect": "4.2.1",
     "lit": "3.3.3",
     "marked": "18.4.0"
   },
