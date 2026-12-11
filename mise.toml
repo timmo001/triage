@@ -7,7 +7,7 @@ pitchfork = "2.38.0"
 # The hk pre-push hook and the linters it runs, matching CI.
 hk = "2.16.0"
 pkl = "0.33.1"
-uv = "0.13.13"
+uv = "0.13.14"
 # yamllint's PyYAML has no wheels for newer Pythons, and mise won't build it from source.
 python = "3.14.11"
 "pipx:yamllint" = "1.38.0"
