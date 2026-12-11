@@ -16,7 +16,7 @@
     "brand": "bun scripts/brand-images.ts"
   },
   "dependencies": {
-    "@astrojs/cloudflare": "14.4.10",
+    "@astrojs/cloudflare": "14.4.11",
     "@fontsource-variable/jetbrains-mono": "5.3.1",
     "@timmo001/docs-kit": "0.64.0",
     "blume": "2.3.0",
