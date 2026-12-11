@@ -9,7 +9,7 @@ hk = "2.16.0"
 pkl = "0.33.1"
 uv = "0.13.13"
 # yamllint's PyYAML has no wheels for newer Pythons, and mise won't build it from source.
-python = "3.14.10"
+python = "3.14.11"
 "pipx:yamllint" = "1.38.0"
 "npm:markdownlint-cli2" = "0.24.2"
 actionlint = "1.7.12"
