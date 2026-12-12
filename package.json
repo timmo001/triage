@@ -34,7 +34,7 @@
     "effect": "4.2.1"
   },
   "devDependencies": {
-    "@effect/tsgo": "0.76.2",
+    "@effect/tsgo": "0.77.1",
     "@oxlint/plugins": "1.96.0",
     "@timmo001/groundwork-tokens": "0.65.1",
     "@timmo001/oxlint-rules": "0.7.1",
