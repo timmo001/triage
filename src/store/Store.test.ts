@@ -1085,6 +1085,8 @@ describe("Store", () => {
       );
     });
 
+    // The only test on a real database file, so it waits on the disk. CI
+    // builds and lints alongside it, which once held it past bun's default 5s.
     test("merges stored issues that only ever happen in another's bursts", async () => {
       const line = (id: string, timestamp: number, message: string) =>
         Event.Event.cases.LogError.make({
@@ -1147,7 +1149,7 @@ describe("Store", () => {
         [alone.id]: 2,
       });
       expect(result.redirected).toEqual(Option.some(opener.id));
-    });
+    }, 30_000);
   });
 
   const warning = (identifier: string, lastSeen: number) => ({
