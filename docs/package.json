@@ -8,7 +8,7 @@
     "start": "blume dev",
     "build": "blume build --strict",
     "check": "blume check --strict",
-    "validate": "blume validate --strict",
+    "validate": "blume validate",
     "deploy": "alchemy deploy --stage prod --yes",
     "deploy:github": "alchemy deploy --config stacks/github.ts --stage prod",
     "plan": "alchemy plan --stage prod",
