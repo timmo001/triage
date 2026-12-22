@@ -23,6 +23,14 @@ Releasing is a public, irreversible publish. Commit, push and create the release
 
 After the first release with the app image, check that the new `ghcr.io/timmo001/triage-app` package is public, as Home Assistant pulls it without credentials.
 
+## Release notes
+
+Write the notes with the `groundwork-release-notes` skill, from `git log <previous version>..<release commit>`. For triage:
+
+- Anything that breaks a setup or a script, such as a renamed command, flag, environment variable, Home Assistant app option, HTTP API endpoint, MCP tool or library export, or when the server, hosts and workers have to be updated together, goes under `### Breaking` with how to update them.
+- In `### Other changes`, group only what the sections above don't already explain by part: `**Server**:`, `**CLI**:`, `**Web UI**:`, `**Home Assistant app**:`, `**MCP server**:`, `**OpenCode plugin**:`, `**Libraries**:` and `**Docs**:`. Leave out a part with nothing left to say.
+- Link new features to their page on [triage.timmo.dev](https://triage.timmo.dev).
+
 ## Registries
 
 Every package in `packages/` needs an npm package that trusts `release.yml` and a JSR package linked to the repository before its first release. `mise run registries:setup` does both and skips what's already done. The user runs it by hand: it needs `npm login`, 2FA prompts and a short-lived JSR token with full access in `JSR_TOKEN`, deleted afterwards. Run it again whenever a package is added.
