@@ -1,11 +1,11 @@
 ---
 title: Agents
-description: Let an agent find issues, read them and every event in them, see how similar ones were fixed, and resolve, mute or label them, through triage's MCP server.
+description: Let an agent find issues, read them and every event in them, see how similar ones were fixed, and resolve, mute, label or delete them, through triage's MCP server.
 ---
 
 Triage serves [MCP](https://modelcontextprotocol.io), so an agent can find and read issues and their events, then resolve, mute or label them. Give it an issue ID or paste a link to the issue's page, and it reads the rest itself, or let it search for one. The issue page's **Copy for agent** button copies the link with a line telling the agent which tools to use.
 
-The tools see what the web UI does: redacted events, the names hosts were enrolled with, decisions and suggested fixes. They can change what the issue page's buttons change, and nothing else.
+The tools see what the web UI does: redacted events, the names hosts were enrolled with, decisions and suggested fixes. They can change what the web UI's buttons change, and nothing else.
 
 | Tool | Does |
 | --- | --- |
@@ -17,10 +17,14 @@ The tools see what the web UI does: redacted events, the names hosts were enroll
 | `add_issue_note` | Adds a note to the issue without changing its status |
 | `label_issue` | Labels the issue worth fixing or noise |
 | `merge_issues` | [Merges](/issues#merging) issues that are the same problem into the one seen first |
+| `delete_issue` | [Deletes](/issues#deleting) an issue for good, with everything kept about it |
+| `delete_issue_events` | Deletes one of an issue's events, or all of them from a host, for good |
+
+The two delete tools aren't served to [Home Assistant](#home-assistant).
 
 `find_similar_issues` counts an issue as similar when it's a crash of the same program with the same signal, the same unit failing in any way, another error from the same program, or another OOM kill.
 
-The server's instructions stay short, since agents read them in every session: how to find issues, and to ask you before resolving or merging them, with a note on what fixed it and where. The [skill](#skill) carries the full steps for closing issues after a fix.
+The server's instructions stay short, since agents read them in every session: how to find issues, and to ask you before resolving, merging or deleting them, with a note on what fixed it and where. The [skill](#skill) carries the full steps for closing issues after a fix.
 
 ## Skill
 
@@ -40,7 +44,7 @@ Or in Claude Code:
 
 The release tarballs also carry the skill beside the binary, in `skills/triage-resolve`, so it always matches the version you installed. With [mise](https://mise.jdx.dev), point your agent at the `skills` folder in `mise where github:timmo001/triage`.
 
-Agents ask you before merging issues too, since a wrong merge mixes their events and statuses. `merge_issues` is marked destructive, so clients that check for that ask you to approve it as well.
+Agents ask you before merging issues too, since a wrong merge mixes their events and statuses. `merge_issues` is marked destructive, so clients that check for that ask you to approve it as well. The delete tools are marked the same way, and agents only use them after asking you, since nothing brings back what they delete.
 
 ## OpenCode plugin
 
@@ -52,7 +56,7 @@ The OpenCode plugin in `opencode-plugin/` gives OpenCode the same tools as a `tr
 }
 ```
 
-It reads the tools from `triage agent tools --json` and runs each with `triage agent call`, on the server at `TRIAGE_SERVER` as the admin in `TRIAGE_ADMIN_TOKEN`, so they always match the `triage` on your `PATH`, and notes are redacted on your machine before they're sent. It leaves the namespace out when either isn't set. Tools that change something ask first. "Always allow" on `set_issue_status`, `add_issue_note` or `label_issue` covers one issue, and `merge_issues` asks every time.
+It reads the tools from `triage agent tools --json` and runs each with `triage agent call`, on the server at `TRIAGE_SERVER` as the admin in `TRIAGE_ADMIN_TOKEN`, so they always match the `triage` on your `PATH`, and notes are redacted on your machine before they're sent. It leaves the namespace out when either isn't set. Tools that change something ask first. "Always allow" on `set_issue_status`, `add_issue_note` or `label_issue` covers one issue, and `merge_issues`, `delete_issue` and `delete_issue_events` ask every time.
 
 ## Over stdio
 
@@ -93,4 +97,4 @@ The server also serves the tools at `/mcp`, over Streamable HTTP, to anything wi
 
 The [Home Assistant app](/setup/server#home-assistant) announces its MCP server to Home Assistant, which offers to add it under **Settings > Devices & services**. Once it's added, turn on its tools for your conversation agent, and Assist can read, resolve, mute and label issues too.
 
-Home Assistant reaches it on the app's ingress port, which lets Home Assistant Core use `/mcp` without a token. If Home Assistant can't connect, the app's log says which address it refused: set `TRIAGE_INGRESS_MCP_FROM` to it.
+Home Assistant reaches it on the app's ingress port, which lets Home Assistant Core use `/mcp` without a token. Nothing there asks you first, so the delete tools aren't among them. If Home Assistant can't connect, the app's log says which address it refused: set `TRIAGE_INGRESS_MCP_FROM` to it.

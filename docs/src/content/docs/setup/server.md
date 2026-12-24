@@ -82,7 +82,7 @@ Errors wait in `/data/triage.db` until the server has them, and go every 30 seco
 
 The server keeps events for 90 days, so its database doesn't keep growing. Once a day, starting 5 minutes after it starts, it deletes older ones, except the latest 5 of each issue's for each fingerprint and those a suggested fix was based on. Change how long with [`TRIAGE_EVENT_DAYS`](/configuration#server), or the app's **event_days**, and set it to `0` to keep every event.
 
-Expired events still count. Each issue keeps its count, first and last seen and hosts, and each fingerprint its count, so [merging and unmerging](/issues#merging) still add up. Issues, decisions, labels, notes and suggestions are never deleted. An issue's page and [`triage events`](/commands/events) say how many of its events expired.
+Expired events still count. Each issue keeps its count, first and last seen and hosts, and each fingerprint its count, so [merging and unmerging](/issues#merging) still add up. Issues, decisions, labels, notes and suggestions never expire; only [deleting](/issues#deleting) removes them. An issue's page and [`triage events`](/commands/events) say how many of its events expired.
 
 The first time any expire, the server switches its database to incremental auto-vacuum, which rewrites it once, so it briefly needs free space about the size of the database and pauses while it runs. After that it gives the freed space back to the disk after each daily run.
 

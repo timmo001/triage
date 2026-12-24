@@ -75,6 +75,30 @@ Some events belong together whenever they happen, so triage joins them as they a
 
 Unmerge works on these too. Unmerging a fingerprint a rule joined sends its events back to the issue that owns the fingerprint, and the rule doesn't join them to that issue again. When the server's database is first updated to these rules, it also merges stored issues whose every event falls in the bursts another issue's first line opens, and notes it on the issue that's kept.
 
+## Deleting
+
+Delete what shouldn't be kept, such as test events, a host enrolled by mistake, or events stored before a redaction fix that still hold something personal. To hide noise that keeps happening, [mute](#states) it instead. Only an admin can delete, and it can't be undone.
+
+```bash
+triage delete <issue>...                            # whole issues
+triage delete <issue> --host <host>                 # an issue's events from a host
+triage delete <issue> --host <host> --event <id>    # one event, its ID from triage events
+```
+
+The issue page has the same three as buttons, and ticked issues can be deleted from the list. Each asks first. Agents have [tools for it](/agents) too, and ask you every time.
+
+Deleting an issue takes its events, fingerprints, decisions, suggested fixes, notes and label, and everything merged into it. Its links stop working. [Warnings](#in-a-browser) from its program go once no other issue has that program. If the same thing happens again, it starts a new issue.
+
+Deleting events works the issue's count, first and last seen and hosts out again. A suggested fix based on a deleted event goes with it, but notes stay. An issue left with no events is deleted. [Expired events](/setup/server#old-events) count as events, so deleting a host's events takes its expired counts too. If only expired counts are left, the issue keeps its title, which may quote a deleted event: delete the whole issue to be rid of it.
+
+An old link to an issue that was merged into another is refused rather than followed, so delete from the issue it joined.
+
+Deleting can't reach everything:
+
+- [Kept backups](/setup/server#backups), `server.db.before-restore` and disk snapshots still hold what was there.
+- Each machine keeps its own copy and journal. A machine pointed at a different server address sends its whole history again.
+- Anything already sent to a model provider stays with them.
+
 ## In a browser
 
 The server has a web page at its own URL, such as `http://localhost:7171/`. It lists the server's issues with the hosts each happened on, loading more as you scroll. Search their titles, sort them by when they were last or first seen, how likely the latest decision says they're worth fixing, how many events they have or their title, and group them by state, kind or label. Groups collapse, and the page remembers which ones you collapsed.
@@ -82,6 +106,8 @@ The server has a web page at its own URL, such as `http://localhost:7171/`. It l
 **Filters** opens a panel with lists of states, hosts, kinds and labels, with how many issues each has. States start with regressed, new and ongoing ticked, so quiet, resolved and muted issues stay out of the way; everything else starts ticked. Untick what you don't want to see, and each list's clear button goes back to how it started. The page remembers these choices in the browser.
 
 Tick issues, or a whole group, to resolve, mute, reopen or label them together, or tick two or more to [merge](#merging) them. To go through issues that have stopped happening, tick only **Quiet** in Filters and resolve or mute the ones you're done with. Each issue's page shows how often it happened on each host, its 20 latest events with where each came from, what each decision model made of it and which worker asked, any suggested fixes, the warnings its program logged most often on those hosts, other issues that happened on the same hosts within a minute of its latest events, its notes, and buttons to resolve, mute, reopen or unmute it with an optional note, or to add a note on its own. A merged issue's page lists its fingerprints, each with an **Unmerge** button, and a tag saying which rule joined it, if one did.
+
+**Delete**, beside ticked issues, and **Delete issue**, on an issue's page, [delete](#deleting) issues for good. The page also has a delete button on each host and each event. Each asks first, and says when backups are kept.
 
 Sign in with an [admin token](/setup/server#tokens). It's kept in that browser until you sign out. In the [Home Assistant app](/setup/server#home-assistant), open **Triage** in Home Assistant's sidebar instead, with no token needed.
 
