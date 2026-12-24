@@ -6,6 +6,7 @@
  * page opens.
  */
 import type { Api, Issue } from "@timmo001/effect-triage";
+import type { SameAs } from "./data.ts";
 
 /** The journal fields `journalctl -o json` would write. */
 export interface FixtureEntry {
@@ -38,6 +39,7 @@ type Ago<A, K extends keyof A> = Omit<A, K> & { readonly ago: number };
 export interface Fixture extends Source {
   readonly key: string;
   readonly merged?: ReadonlyArray<Source>;
+  readonly sameAs?: SameAs;
   readonly status?: Issue.Status;
   /** When it came back after being resolved. */
   readonly regressed?: number;
@@ -223,7 +225,8 @@ export const fixtures: ReadonlyArray<Fixture> = [
   },
   {
     key: "panel-failed",
-    entry: failed("panel-shell.service", "core-dump", "user"),
+    entry: failed("panel-shell.service", "start-limit-hit", "user"),
+    sameAs: { key: "compositor-crash", rule: "unit-start-limit" },
     happened: [
       ["atlas", 18],
       ["atlas", hours(3)],

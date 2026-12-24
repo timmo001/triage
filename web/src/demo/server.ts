@@ -94,6 +94,8 @@ const api = (data: DemoData, openedAt: number) => {
         setLabel: unused,
         merge: unused,
         unmerge: unused,
+        dismissMergeSuggestion: unused,
+        restoreMergeSuggestion: unused,
         remove: unused,
         removeEvent: unused,
         removeHostEvents: unused,

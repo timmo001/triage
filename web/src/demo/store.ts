@@ -107,6 +107,16 @@ export const demoStore = (data: DemoData, openedAt: number) => {
     none: 2,
   };
 
+  const suggestedWith = (issue: (typeof issues)[number]) =>
+    issues.flatMap((other) => {
+      const same = [
+        issue.sameAs?.key === other.key ? issue.sameAs : undefined,
+        other.sameAs?.key === issue.key ? other.sameAs : undefined,
+      ].find((found) => found !== undefined);
+
+      return same === undefined ? [] : [{ other, rule: same.rule }];
+    });
+
   const filtered = (filters: Api.IssueFilters, now: number) => {
     const search = filters.search?.toLowerCase() ?? "";
 
@@ -118,6 +128,7 @@ export const demoStore = (data: DemoData, openedAt: number) => {
             issue.hosts.some((host) => filters.host?.includes(host))) &&
           oneOf(filters.kind, issue.kind) &&
           oneOf(filters.label, issue.label ?? "none") &&
+          (filters.suggested !== true || suggestedWith(issue).length > 0) &&
           issue.title.toLowerCase().includes(search),
       )
       .map((issue) => toSummary(issue, now));
@@ -287,6 +298,9 @@ export const demoStore = (data: DemoData, openedAt: number) => {
         hosts,
         fingerprints,
         nearby,
+        mergeSuggestions: suggestedWith(issue).map(({ other, rule }) =>
+          Object.assign(toSummary(other, now), { rule }),
+        ),
       };
     },
 

@@ -109,6 +109,8 @@ const issuesFrom = (redact: Redact): DemoData["issues"] =>
 
     return {
       id: issue.id,
+      key: fixture.key,
+      ...(fixture.sameAs !== undefined && { sameAs: fixture.sameAs }),
       fingerprint: issue.fingerprint,
       kind: issue.kind,
       title: issue.title,

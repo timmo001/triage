@@ -15,6 +15,11 @@ export interface Expired {
   readonly lastSeen: number;
 }
 
+export interface SameAs {
+  readonly key: string;
+  readonly rule: Api.MergeSuggestionRule;
+}
+
 export interface DemoIssue {
   readonly id: string;
   readonly fingerprint: string;
@@ -28,6 +33,10 @@ export interface DemoIssue {
   readonly expired: ReadonlyArray<Expired>;
   /** The fingerprints merged into it, besides its own. */
   readonly merged: ReadonlyArray<string>;
+  /** What fixtures call it, for `sameAs`. */
+  readonly key: string;
+  /** Another issue it may be the same problem as, suggested both ways. */
+  readonly sameAs?: SameAs;
   readonly label?: Api.Label;
   /** Newest first. */
   readonly decisions: ReadonlyArray<Api.IssueDecision>;
