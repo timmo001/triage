@@ -134,7 +134,7 @@ run = "bun install"
 
 [tasks."docs:dev"]
 description = "Run the docs dev server"
-depends = ["docs:install"]
+depends = ["docs:install", "demo:build"]
 dir = "docs"
 # A reused Vite cache makes every page fail to resolve Astro's ClientRouter script
 run = ["rm -rf .blume/.cache/vite", "bun run dev"]
