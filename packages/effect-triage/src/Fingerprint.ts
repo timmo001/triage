@@ -1,3 +1,4 @@
+import { Option, Predicate, Schema } from "effect";
 import { Event } from "./Event.js";
 
 /** How many crash frames take part in a crash's fingerprint. */
@@ -17,6 +18,33 @@ const replacements: ReadonlyArray<readonly [RegExp, string]> = [
   ],
   [/\b[0-9a-f]{2}([:_-])[0-9a-f]{2}(?:\1[0-9a-f]{2}){4}\b/gi, "<mac>"],
   [/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g, "<ip>"],
+  // Dates and times, before their parts are read as paths and numbers:
+  // ISO 8601, then slashed, HTTP and syslog ones, and a date or time alone.
+  [
+    /\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2}(?::\d{2})?)?\b/g,
+    "<timestamp>",
+  ],
+  [
+    /\b(?:\d{4}\/\d{2}\/\d{2}|\d{1,2}\/\d{1,2}\/\d{4})[T ,]+\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?(?:\s*[AP]M)?\b/gi,
+    "<timestamp>",
+  ],
+  [
+    /\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),?\s+\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{4}\s+\d{2}:\d{2}:\d{2}(?:\s*(?:GMT|UTC|[+-]\d{4}))?\b/g,
+    "<timestamp>",
+  ],
+  [
+    /\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\b/g,
+    "<timestamp>",
+  ],
+  [
+    /\b(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3])[0-5]\d[0-5]\dZ?\b/g,
+    "<timestamp>",
+  ],
+  [/\b(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b/g, "<date>"],
+  [
+    /(?<![:\w])(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?![:\w])/g,
+    "<time>",
+  ],
   [/\b0x[0-9a-f]+\b/gi, "<hex>"],
   [/\b[0-9a-f]{12,}\b/gi, "<hex>"],
   [/(?<![\w<])\/[^\s:,;'")\]]+/g, "<path>"],
@@ -38,16 +66,23 @@ const tokens = /<([a-z]+):[0-9a-f]{12}>/g;
 /** Text with its redaction tokens turned back into plain placeholders. */
 export const untokened = (text: string): string => text.replace(tokens, "<$1>");
 
+/** Terminal colour codes, which some logs have even when not in a terminal. */
+const colours = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
+
+/** Text without its terminal colour codes. */
+export const uncoloured = (text: string): string => text.replace(colours, "");
+
 /**
  * Reduce a log message to its template by replacing the parts that change
  * between occurrences: redaction tokens, URLs, UUIDs, MAC and IP addresses,
- * hex values, paths and numbers, with or without a unit.
+ * dates and times, hex values, paths and numbers, with or without a unit.
+ * Colour codes are left out.
  */
 export const template = (message: string): string =>
   replacements
     .reduce(
       (text, [pattern, replacement]) => text.replace(pattern, replacement),
-      untokened(message),
+      uncoloured(untokened(message)),
     )
     .replace(/\s+/g, " ")
     .trim();
@@ -69,6 +104,93 @@ export const unitTemplate = (unit: string) =>
       "run-<id>",
     )
     .replace(/^session-\w+(?=\.scope$)/, "session-<id>");
+
+const decodeJsonLog = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
+);
+
+const jsonFields =
+  /"(logger|component|msg|message|error|err)":"((?:[^"\\]|\\.)*)"/g;
+
+// Redaction can take a quote with what it replaces, leaving a line that isn't
+// JSON any more, so its fields are read one at a time.
+const brokenJsonLog = (line: string) => {
+  const log: Record<string, string> = {};
+
+  for (const [, key = "", value = ""] of line.matchAll(jsonFields)) {
+    log[key] ??= value;
+  }
+
+  return log.msg || log.message || log.error || log.err
+    ? Option.some(log)
+    : Option.none();
+};
+
+const jsonLog = (message: string) => {
+  const line = uncoloured(message).trim();
+
+  return line.startsWith("{")
+    ? Option.orElse(decodeJsonLog(line), () => brokenJsonLog(line))
+    : Option.none();
+};
+
+/**
+ * What a JSON log line says, by its logger, message and error, or nothing
+ * when it has neither a message nor an error. The rest changes from line to
+ * line, such as a request's headers.
+ */
+const said = (
+  log: Readonly<Record<string, Schema.Json>>,
+): string | undefined => {
+  const message = [log.msg, log.message].find(Predicate.isString) ?? "";
+
+  const error =
+    [
+      log.error,
+      log.err,
+      Predicate.hasProperty(log.err, "message") ? log.err.message : undefined,
+    ].find(Predicate.isString) ?? "";
+
+  return message === "" && error === ""
+    ? undefined
+    : [
+        [log.logger, log.component].find(Predicate.isString) ?? "",
+        message,
+        error,
+      ]
+        .flatMap((part) => (part === "" ? [] : [template(part)]))
+        .join(": ");
+};
+
+/** What a message groups by: {@link said} for JSON, or else its template. */
+export const summary = (message: string): string =>
+  Option.match(jsonLog(message), {
+    onNone: () => template(message),
+    onSome: (log) => said(log) ?? template(message),
+  });
+
+/**
+ * A message in one line, for a title: {@link said} for JSON, or else the
+ * template of its first line. Request headers are never shown.
+ */
+export const headline = (message: string): string =>
+  Option.match(jsonLog(message), {
+    onNone: () => template(message.split("\n")[0] ?? ""),
+    onSome: (log) =>
+      said(log) ??
+      template(
+        JSON.stringify(log, (key, value: Schema.Json) =>
+          /headers$/i.test(key) ? undefined : value,
+        ),
+      ),
+  });
+
+/**
+ * A program's name without what changes between its releases: the build a
+ * Home Assistant frontend error is logged under.
+ */
+export const programName = (identifier: string): string =>
+  identifier.replace(/^(frontend\.js\.modern)\.[0-9a-z]+$/i, "$1");
 
 /**
  * The grouping key for an event. Events with the same fingerprint belong to
@@ -104,8 +226,10 @@ const fingerprintOf = (event: Event): string =>
     LogError: (log) =>
       [
         "log",
-        log.identifier ?? unitTemplate(log.unit ?? "?"),
-        template(log.message),
+        log.identifier === undefined
+          ? unitTemplate(log.unit ?? "?")
+          : programName(log.identifier),
+        summary(log.message),
       ].join("|"),
   });
 

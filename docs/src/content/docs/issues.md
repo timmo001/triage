@@ -53,6 +53,8 @@ Each issue keeps its notes with every status change, who made it and when, and w
 
 ## Merging
 
+Log errors are grouped by the program and its message, with the parts that change, such as numbers, paths, dates and times, replaced. A JSON log line is grouped, and titled, by its logger, message and error, not the rest, such as a request's headers. The builds of Home Assistant's frontend count as one program.
+
 Grouping can't catch everything: the same crash with different top frames, or the same error worded a little differently, ends up as two issues. Merge them into one:
 
 ```bash

@@ -1,6 +1,12 @@
 import { Effect, Schema } from "effect";
 import { Event } from "./Event.js";
-import { fingerprint, issueId, template, unitTemplate } from "./Fingerprint.js";
+import {
+  fingerprint,
+  headline,
+  issueId,
+  programName,
+  unitTemplate,
+} from "./Fingerprint.js";
 
 /** The kind of event an issue groups, matching the event's tag. */
 export const Kind = Schema.Literals([
@@ -82,7 +88,7 @@ export const title = (event: Event): string =>
       `${oom.process ?? (oom.unit === undefined ? "A process" : unitTemplate(oom.unit))} was killed for memory`,
     // Only the first line, since a traceback can follow it.
     LogError: (log) =>
-      `${log.identifier ?? (log.unit === undefined ? "unknown" : unitTemplate(log.unit))}: ${template(log.message.split("\n")[0] ?? "")}`,
+      `${log.identifier === undefined ? (log.unit === undefined ? "unknown" : unitTemplate(log.unit)) : programName(log.identifier)}: ${headline(log.message)}`,
   });
 
 /** The issue an event starts, before any other event joins it. */
