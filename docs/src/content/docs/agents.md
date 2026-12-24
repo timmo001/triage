@@ -10,7 +10,7 @@ The tools see what the web UI does: redacted events, the names hosts were enroll
 | Tool | Does |
 | --- | --- |
 | `list_issues` | Issues, the latest seen first, filtered by title, state, kind, host or label like the web UI's list, and sorted the same ways. Pass `nextOffset` back until it's missing to page through them |
-| `get_issue` | The issue, the hosts it happened on, decisions, suggested fixes, [notes](/issues#notes), its fingerprints and its latest 20 events |
+| `get_issue` | The issue, the hosts it happened on, decisions, suggested fixes, [notes](/issues#notes), its fingerprints, its [merge suggestions](/issues#merge-suggestions) and its latest 20 events |
 | `get_issue_events` | A page of its events, newest first, up to 500 at a time. Pass `nextOffset` back until it's missing to read them all |
 | `find_similar_issues` | Issues like it, with the fixes suggested for each and their notes, resolved ones first |
 | `set_issue_status` | Resolves, mutes or reopens the issue, with an optional note on why |
@@ -44,7 +44,7 @@ Or in Claude Code:
 
 The release tarballs also carry the skill beside the binary, in `skills/triage-resolve`, so it always matches the version you installed. With [mise](https://mise.jdx.dev), point your agent at the `skills` folder in `mise where github:timmo001/triage`.
 
-Agents ask you before merging issues too, since a wrong merge mixes their events and statuses. `merge_issues` is marked destructive, so clients that check for that ask you to approve it as well. The delete tools are marked the same way, and agents only use them after asking you, since nothing brings back what they delete.
+Agents ask you before merging issues too, since a wrong merge mixes their events and statuses. A [merge suggestion](/issues#merge-suggestions) can be wrong, so an agent reads both issues before asking. `merge_issues` is marked destructive, so clients that check for that ask you to approve it as well. The delete tools are marked the same way, and agents only use them after asking you, since nothing brings back what they delete.
 
 ## OpenCode plugin
 

@@ -77,6 +77,20 @@ Some events belong together whenever they happen, so triage joins them as they a
 
 Unmerge works on these too. Unmerging a fingerprint a rule joined sends its events back to the issue that owns the fingerprint, and the rule doesn't join them to that issue again. When the server's database is first updated to these rules, it also merges stored issues whose every event falls in the bursts another issue's first line opens, and notes it on the issue that's kept.
 
+### Merge suggestions
+
+The server also looks for open issues that may be the same problem, 30 seconds after it starts and every 5 minutes after that. It only suggests them: nothing is merged until you merge it. The rules are plain ones, with no model, and can be wrong:
+
+- **Crashes** of the same program with the same signal, with a frame in common or happening together.
+- **A crash and its error**, the one the program logs as it crashes.
+- **A unit that gave up restarting**, and the failure behind it.
+- **The same error**, one cut short, or both ending in the same exception.
+- **The same words**, with other punctuation or numbers.
+
+An issue shows up to 5, under **Possibly the same as** on its page, in `triage issue` and in `get_issue`. On the page, **Merge** merges the two and takes you to the one kept, and **Dismiss** keeps them apart, with **Undo** there until you leave. A dismissed pair isn't suggested again, even after either is merged into another issue, and unmerging two issues counts as dismissing them.
+
+To find the issues with a suggestion, turn on **Only possible duplicates** in Filters.
+
 ## Deleting
 
 Delete what shouldn't be kept, such as test events, a host enrolled by mistake, or events stored before a redaction fix that still hold something personal. To hide noise that keeps happening, [mute](#states) it instead. Only an admin can delete, and it can't be undone.
@@ -107,7 +121,7 @@ The server has a web page at its own URL, such as `http://localhost:7171/`. It l
 
 **Filters** opens a panel with lists of states, hosts, kinds and labels, with how many issues each has. States start with regressed, new and ongoing ticked, so quiet, resolved and muted issues stay out of the way; everything else starts ticked. Untick what you don't want to see, and each list's clear button goes back to how it started. The page remembers these choices in the browser.
 
-Tick issues, or a whole group, to resolve, mute, reopen or label them together, or tick two or more to [merge](#merging) them. To go through issues that have stopped happening, tick only **Quiet** in Filters and resolve or mute the ones you're done with. Each issue's page shows how often it happened on each host, its 20 latest events with where each came from, what each decision model made of it and which worker asked, any suggested fixes, the warnings its program logged most often on those hosts, other issues that happened on the same hosts within a minute of its latest events, its notes, and buttons to resolve, mute, reopen or unmute it with an optional note, or to add a note on its own. A merged issue's page lists its fingerprints, each with an **Unmerge** button, and a tag saying which rule joined it, if one did.
+Tick issues, or a whole group, to resolve, mute, reopen or label them together, or tick two or more to [merge](#merging) them. To go through issues that have stopped happening, tick only **Quiet** in Filters and resolve or mute the ones you're done with. Each issue's page shows how often it happened on each host, its 20 latest events with where each came from, what each decision model made of it and which worker asked, any suggested fixes, the warnings its program logged most often on those hosts, other issues that happened on the same hosts within a minute of its latest events, its notes, and buttons to resolve, mute, reopen or unmute it with an optional note, or to add a note on its own. A merged issue's page lists its fingerprints, each with an **Unmerge** button, and a tag saying which rule joined it, if one did. An issue with [merge suggestions](#merge-suggestions) lists them too.
 
 **Delete**, beside ticked issues, and **Delete issue**, on an issue's page, [delete](#deleting) issues for good. The page also has a delete button on each host and each event. Each asks first, and says when backups are kept.
 
