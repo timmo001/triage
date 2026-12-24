@@ -14,6 +14,8 @@ Hosts read the systemd journal and keep only:
 - out-of-memory kills, from the kernel and systemd-oomd
 - anything logged at error priority or worse
 
+A container's runtime logs everything it writes to stderr at error, so a container's line that gives a level of its own is read by that instead. Below warning it isn't collected, at warning it's counted as a warning, and lines without a level within 2 seconds of either go with it, such as a warning's traceback. The server leaves out the same lines from hosts on an older version.
+
 For failures and crashes, hosts also keep the last 10 lines the unit logged before it, to give suggestions something to go on.
 
 Hosts also count warnings, apart from the kernel's, by program and message with the parts that change, such as numbers and paths, replaced. They keep each count with the latest message for a week, and only send the counts for programs that have an issue that isn't muted. Warnings never become issues of their own.

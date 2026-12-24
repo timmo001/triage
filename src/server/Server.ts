@@ -19,6 +19,7 @@ import { HttpApiBuilder, HttpApiSchema } from "effect/http-api";
 import { McpServer } from "effect/ai";
 import packageJson from "../../package.json" with { type: "json" };
 import { CollectionStatus } from "../homeassistant/Status.js";
+import { withoutContainerInfoOrWarning } from "../level.js";
 import { isKind } from "../redact.js";
 import {
   AllIssueTools,
@@ -138,8 +139,14 @@ const IngestHandlers = HttpApiBuilder.group(
         Effect.fn(function* ({ payload }) {
           const host = yield* Api.CurrentHost;
 
+          // Checked here too, for hosts on a version that sends them all.
           const added = yield* store
-            .add(payload.events.map((event) => ({ ...event, host: host.name })))
+            .add(
+              withoutContainerInfoOrWarning(payload.events).map((event) => ({
+                ...event,
+                host: host.name,
+              })),
+            )
             .pipe(Effect.orDie);
 
           return { added };

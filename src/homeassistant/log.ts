@@ -4,8 +4,9 @@ import {
   type Severity,
   type Warning,
 } from "@timmo001/effect-triage";
+import { type Entry, isContainerEntry, text } from "../journal/Entry.js";
+import { levelNamed, readLevel } from "../level.js";
 import type { Redact } from "../redact.js";
-import { type Entry, text } from "../journal/Entry.js";
 
 /** The journal's `SYSLOG_IDENTIFIER` for Home Assistant Core's container. */
 export const coreIdentifier = "homeassistant";
@@ -45,8 +46,7 @@ export const hostSource = "homeassistant-host";
  * Supervisor's, its plugins' and apps' are read as their own logs, so reading
  * them as the host's too would collect them twice.
  */
-export const isHostEntry = (entry: Entry) =>
-  text(entry, "CONTAINER_NAME") === undefined;
+export const isHostEntry = (entry: Entry) => !isContainerEntry(entry);
 
 /**
  * Where the Supervisor's plugins' events come from, such as DNS and audio, and
@@ -79,9 +79,6 @@ export const isAppOn = (identifier: string, hostname: string) =>
   identifier.replace(/^(?:app|addon)_/, "").replace(/-/g, "_") ===
     hostname.replace(/-/g, "_");
 
-/** Terminal colour codes, which these logs have even when they aren't a terminal. */
-const colours = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
-
 /**
  * The start of a Core log record, in Core's own format:
  * `2026-10-10 12:00:00.123 ERROR (MainThread) [homeassistant.core] Message`.
@@ -91,94 +88,8 @@ const colours = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 const recordStart =
   /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}(?::\d{2})?)? (?<level>[A-Z]+) \(.*?\) \[(?<logger>[^\]]+)\] (?<message>.*)$/s;
 
-/** A level below warning, which starts a record that triage leaves out. */
-const below = "below";
-
-/**
- * The severity of a log level, or {@link below} for one below warning, or
- * nothing when it isn't a level. Single letters, as in OpenThread's `[W]` or
- * PulseAudio's `W:`, only count when they're marked out, in brackets or
- * before a colon.
- */
-const levelOf = (
-  level: string,
-  marked: boolean,
-): Severity.Severity | typeof below | undefined => {
-  const upper = level.toUpperCase();
-
-  if (upper.length === 1 && !marked) {
-    return undefined;
-  }
-
-  switch (upper) {
-    case "EMERG":
-    case "ALERT":
-    case "FATAL":
-    case "CRITICAL":
-    case "CRIT":
-    case "C":
-      return "crit";
-    case "ERROR":
-    case "ERR":
-    case "E":
-      return "err";
-    case "WARNING":
-    case "WARN":
-    case "WRN":
-    case "W":
-      return "warning";
-    case "NOTICE":
-    case "INFO":
-    case "INF":
-    case "N":
-    case "I":
-    case "DEBUG":
-    case "DBG":
-    case "D":
-    case "TRACE":
-    case "TRC":
-    case "T":
-      return below;
-    default:
-      return undefined;
-  }
-};
-
-/**
- * A line in another program's format with a level near its start, after up
- * to two timestamp-like words: `[12:00:00] ERROR: Message` from `bashio`,
- * `2026-10-10 12:00:00 WRN Message`, `3d.08:40:51.599 [W] Mle-: Message`,
- * `E: [pulseaudio] Message` or `[ERROR] plugin/errors: Message`. A word only
- * counts as a level in brackets, in capitals or before a colon, so
- * `Error connecting` doesn't.
- */
-const levelLine =
-  /^(?:\S*\d\S*\s+){0,2}(?:\[(?<bracketed>[A-Za-z]+)\]|(?<word>[A-Za-z]+)(?<colon>:)?)(?:\s+|$)(?<message>.*)$/s;
-
-const otherFormat = (line: string) => {
-  const match = levelLine.exec(line)?.groups;
-
-  if (match === undefined) {
-    return undefined;
-  }
-
-  const word = match.word;
-
-  const level =
-    match.bracketed === undefined
-      ? word !== undefined &&
-        (word === word.toUpperCase() || match.colon !== undefined)
-        ? levelOf(word, match.colon !== undefined)
-        : undefined
-      : levelOf(match.bracketed, true);
-
-  return level === undefined
-    ? undefined
-    : { level, message: (match.message ?? "").trim() };
-};
-
 const lineOf = (entry: Entry) =>
-  (text(entry, "MESSAGE") ?? "").replace(colours, "");
+  Fingerprint.uncoloured(text(entry, "MESSAGE") ?? "");
 
 const programOf = (entry: Entry) =>
   text(entry, "SYSLOG_IDENTIFIER") ?? coreIdentifier;
@@ -194,7 +105,7 @@ export interface Formats {
 
 const startsRecord = (line: string, formats: Formats) =>
   recordStart.test(line) ||
-  (formats.other === true && otherFormat(line) !== undefined);
+  (formats.other === true && readLevel(line) !== undefined);
 
 /**
  * Where the last record starts in `entries`, or `undefined` when none does.
@@ -266,7 +177,7 @@ export const recordsOf = (
   const records: Array<{
     entry: Entry;
     program: string;
-    severity: Severity.Severity | typeof below;
+    severity: Severity.Severity | "below";
     logger: string;
     lines: Array<string>;
   }> = [];
@@ -288,7 +199,7 @@ export const recordsOf = (
       const record = {
         entry,
         program,
-        severity: levelOf(start.level ?? "", false) ?? below,
+        severity: levelNamed(start.level ?? "", false) ?? "below",
         logger: formats.other === true ? program : logger,
         lines: [formats.other === true ? `[${logger}] ${message}` : message],
       };
@@ -299,7 +210,7 @@ export const recordsOf = (
       continue;
     }
 
-    const other = formats.other === true ? otherFormat(line) : undefined;
+    const other = formats.other === true ? readLevel(line) : undefined;
 
     if (other === undefined) {
       open.get(program)?.lines.push(line);
@@ -318,7 +229,7 @@ export const recordsOf = (
   }
 
   return records.flatMap(({ severity, ...record }) =>
-    severity === below ? [] : [{ ...record, severity }],
+    severity === "below" ? [] : [{ ...record, severity }],
   );
 };
 
@@ -483,7 +394,7 @@ export const warningOf = (
   }
 
   const example = redact(redactNames(record.lines[0] ?? ""));
-  const template = Fingerprint.template(example);
+  const template = Fingerprint.summary(example);
 
   if (template === "") {
     return undefined;
@@ -493,7 +404,7 @@ export const warningOf = (
 
   return {
     ...rest,
-    identifier: redact(record.logger),
+    identifier: Fingerprint.programName(redact(record.logger)),
     template,
     example,
     count: 1,

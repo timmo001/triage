@@ -19,7 +19,8 @@ export const Entry = Schema.Struct({
   _HOSTNAME: Field,
   _SYSTEMD_UNIT: Field,
   _SYSTEMD_USER_UNIT: Field,
-  /** Set by Docker on a container's output, such as a Home Assistant app's. */
+  /** Set by Docker and Podman on a container's output. */
+  CONTAINER_ID: Field,
   CONTAINER_NAME: Field,
   COREDUMP_COMM: Field,
   COREDUMP_EXE: Field,
@@ -69,3 +70,8 @@ export const text = (entry: Entry, field: Field): string | undefined => {
 
   return Predicate.isString(first) ? first : undefined;
 };
+
+/** Whether a journal entry is a container's output. */
+export const isContainerEntry = (entry: Entry) =>
+  text(entry, "CONTAINER_NAME") !== undefined ||
+  text(entry, "CONTAINER_ID") !== undefined;

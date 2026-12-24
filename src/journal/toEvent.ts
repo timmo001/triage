@@ -4,9 +4,10 @@ import {
   Severity,
   type Warning,
 } from "@timmo001/effect-triage";
-import { Option } from "effect";
+import { Option, Struct } from "effect";
+import { followLevels } from "../level.js";
 import type { Redact } from "../redact.js";
-import { type Entry, type Field, text } from "./Entry.js";
+import { type Entry, type Field, isContainerEntry, text } from "./Entry.js";
 
 /** systemd catalog message IDs, from `/usr/lib/systemd/catalog/systemd.catalog`. */
 export const MessageId = {
@@ -33,6 +34,42 @@ export const errorPriority = 3;
 
 /** The journald priority counted as a warning: `warning`. */
 export const warningPriority = 4;
+
+/**
+ * Read containers' lines at error by their own levels, in the journal's order:
+ * nothing for one below warning, one at warning priority for a warning, and
+ * nothing for the lines that carry either on, such as a warning's traceback.
+ * Every other entry stays as it is, as does a container's line at error or
+ * worse, or with no level.
+ */
+export const containerReader = () => {
+  const follow = followLevels();
+
+  return (entry: Entry): Option.Option<Entry> => {
+    if (
+      !isContainerEntry(entry) ||
+      Number(text(entry, "PRIORITY") ?? errorPriority) > errorPriority
+    ) {
+      return Option.some(entry);
+    }
+
+    const level = follow(
+      text(entry, "CONTAINER_ID") ?? text(entry, "CONTAINER_NAME") ?? "",
+      text(entry, "MESSAGE") ?? "",
+      Math.floor(entry.__REALTIME_TIMESTAMP / 1000),
+    );
+
+    if (level === "warning") {
+      return Option.some(
+        Struct.assign(entry, { PRIORITY: String(warningPriority) }),
+      );
+    }
+
+    return level === "below" || level === "continued"
+      ? Option.none()
+      : Option.some(entry);
+  };
+};
 
 const frameLine = /^#\d+\s+0x[0-9a-f]+\s+(\S+)\s+\(([^\s)]+)/i;
 
@@ -244,8 +281,8 @@ export const toWarning = (
     return Option.none();
   }
 
-  const example = redact(message);
-  const template = Fingerprint.template(example);
+  const example = redact(Fingerprint.uncoloured(message).trimEnd());
+  const template = Fingerprint.summary(example);
 
   if (template === "") {
     return Option.none();
@@ -258,7 +295,9 @@ export const toWarning = (
   return Option.some({
     host: from.host ?? (hostname === undefined ? "<host>" : redact(hostname)),
     bootId: bootId === undefined ? "" : Fingerprint.issueId(bootId),
-    ...(identifier !== undefined && { identifier: redact(identifier) }),
+    ...(identifier !== undefined && {
+      identifier: Fingerprint.programName(redact(identifier)),
+    }),
     ...(unit !== undefined && {
       unit: Fingerprint.unitTemplate(redact(unit.unit)),
     }),

@@ -2,7 +2,12 @@ import { Event } from "@timmo001/effect-triage";
 import { Context, Effect, Layer, Option, Stream } from "effect";
 import { type Entry, text } from "../journal/Entry.js";
 import { Journal, type JournalError } from "../journal/Journal.js";
-import { rawUnit, toEvent, toWarning } from "../journal/toEvent.js";
+import {
+  containerReader,
+  rawUnit,
+  toEvent,
+  toWarning,
+} from "../journal/toEvent.js";
 import { Redactor } from "../redact.js";
 import { Store, type StoreError } from "../store/Store.js";
 import { Attribution } from "./Attribution.js";
@@ -88,6 +93,8 @@ export class Collector extends Context.Service<
       ) {
         const totals = { entries: 0, added: 0 };
 
+        const readContainer = containerReader();
+
         // journalctl --follow only reads the current boot, so catch up on
         // earlier boots with a plain read before following.
         for (const follow of options.follow ? [false, true] : [false]) {
@@ -105,8 +112,12 @@ export class Collector extends Context.Service<
                     return;
                   }
 
+                  const read = entries.flatMap((entry) =>
+                    Option.toArray(readContainer(entry)),
+                  );
+
                   const events = yield* Effect.forEach(
-                    entries.flatMap((entry) =>
+                    read.flatMap((entry) =>
                       Option.toArray(toEvent(entry, redact)).map(
                         (event) => [entry, event] as const,
                       ),
@@ -123,7 +134,7 @@ export class Collector extends Context.Service<
                     source,
                     events,
                     last.__CURSOR,
-                    entries.flatMap((entry) =>
+                    read.flatMap((entry) =>
                       Option.toArray(toWarning(entry, redact)),
                     ),
                   );
