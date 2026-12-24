@@ -63,6 +63,16 @@ export interface Suggestion {
   readonly evidence: ReadonlyArray<Evidence>;
 }
 
+/** A fix can't be suggested from expired counts alone. */
+export class NoStoredEvents extends Schema.TaggedError<NoStoredEvents>()(
+  "NoStoredEvents",
+  { issueId: Schema.String },
+) {
+  override get message() {
+    return `Issue ${this.issueId} has no stored events to suggest a fix from, only expired ones`;
+  }
+}
+
 /**
  * Asks a language model how to fix an issue, from its stored, redacted
  * events only.
@@ -75,7 +85,9 @@ export class Suggester extends Context.Service<
       issueId: string,
     ): Effect.Effect<
       Suggestion,
-      Effect.Error<ReturnType<typeof suggestFor>> | IssueNotFound
+      | Effect.Error<ReturnType<typeof suggestFor>>
+      | IssueNotFound
+      | NoStoredEvents
     >;
     /**
      * Suggest fixes for issues `decisionModel` rated at least `worth` that
@@ -119,6 +131,10 @@ export class Suggester extends Context.Service<
 
             if (Option.isNone(found)) {
               return yield* new IssueNotFound({ issueId });
+            }
+
+            if (found.value.events.length === 0) {
+              return yield* new NoStoredEvents({ issueId });
             }
 
             return yield* suggestFor(
