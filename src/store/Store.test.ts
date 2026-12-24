@@ -4,6 +4,7 @@ import { BunServices } from "@effect/platform-bun";
 import { SqliteClient } from "@effect/sql-sqlite-bun";
 import { Event, Issue } from "@timmo001/effect-triage";
 import { ConfigProvider, Effect, FileSystem, Layer, Option } from "effect";
+import { SqlClient } from "effect/sql";
 import {
   FingerprintNotFound,
   IssueNotFound,
@@ -12,6 +13,7 @@ import {
   mergeBursts,
   NothingToMerge,
   NothingToUnmerge,
+  settleContainerLevels,
   Store,
 } from "./Store.js";
 
@@ -1615,4 +1617,171 @@ describe("Store deletes", () => {
     expect(result.recreated.issue.kind).toBe("UnitFailure");
     expect(result.recreated.issue.count).toBe(1);
   });
+});
+
+describe("Store container levels", () => {
+  test("resolves containers' warnings and regroups the other log errors, losing nothing a person did", async () => {
+    // Stored as placeholders, whose fingerprints stand for the old ones, then
+    // given their real messages
+    const lines: ReadonlyArray<
+      readonly [id: string, program: string, was: string, message: string]
+    > = [
+      ["warned", "caddy", "one", "level=warn slow upstream"],
+      ["muted", "caddy", "two", "level=warn retrying"],
+      ["worth", "caddy", "three", "level=warn disk slow"],
+      ["noted", "caddy", "four", "level=info cache miss"],
+      ["mixed-warn", "caddy", "five", "level=warn closing"],
+      ["mixed-error", "caddy", "five", "upstream exploded"],
+      ["expired", "caddy", "six", "level=warn dropped"],
+      ["early", "app", "seven", "sync failed at 2026-12-24T14:03:45Z"],
+      ["late", "app", "eight", "sync failed at 2026-12-25T09:10:11Z"],
+      ["kept", "app", "nine", "push failed at 2026-12-24T14:03:45Z"],
+      ["apart", "app", "ten", "push failed at 2026-12-25T09:10:11Z"],
+    ];
+
+    const events = lines.map(([id, program, was], index) =>
+      error(id, program, {
+        message: was,
+        timestamp: now - (lines.length - index) * 10_000,
+      }),
+    );
+
+    const issueFor = (id: string) =>
+      issueOf(events.find((event) => event.id === id) ?? error(id, id));
+
+    const snapshot = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+
+      return {
+        issues: yield* sql<{
+          id: string;
+          status: string;
+          count: number;
+          title: string;
+        }>`SELECT id, status, count, title FROM issues ORDER BY first_seen`,
+        notes: yield* sql<{ issue_id: string; created_by: string | null }>`
+          SELECT issue_id, created_by FROM notes ORDER BY rowid
+        `,
+        labels: yield* sql`SELECT * FROM labels ORDER BY issue_id`,
+        redirects: yield* sql`SELECT * FROM issue_redirects ORDER BY id`,
+        events: yield* sql`
+          SELECT id, issue_id, fingerprint FROM events ORDER BY id
+        `,
+        tallies: yield* sql`SELECT * FROM event_tallies ORDER BY fingerprint`,
+        fingerprints: yield* sql`
+          SELECT * FROM issue_fingerprints ORDER BY fingerprint
+        `,
+      };
+    });
+
+    const { first, second, joined } = await withFile((filename) =>
+      Effect.gen(function* () {
+        const store = yield* Store;
+        const database = SqliteClient.layer({ filename });
+
+        yield* store.add(events);
+        yield* store.setStatus(issueFor("muted"), "muted", { by: "cli" });
+        yield* store.label(issueFor("worth"), true);
+        yield* store.addNote(issueFor("noted"), "Looking at it", "cli");
+        yield* store.label(issueFor("late"), false);
+        yield* store.addNote(issueFor("late"), "Seen it", "cli");
+        yield* store.addNote(
+          issueFor("apart"),
+          `Unmerged from ${issueFor("kept")}`,
+          "cli",
+        );
+
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+
+          for (const [id, , , message] of lines) {
+            yield* sql`
+              UPDATE events SET data = json_set(data, '$.message', ${message})
+              WHERE id = ${id}
+            `;
+          }
+
+          // Three expired events of a line still stored, and some of one that
+          // no stored event speaks for
+          yield* sql`
+            INSERT INTO event_tallies (issue_id, fingerprint, host, count,
+              first_seen, last_seen)
+            SELECT issue_id, fingerprint, host, 3, timestamp, timestamp
+            FROM events WHERE id = 'late'
+            UNION ALL
+            SELECT issue_id, 'log|caddy|gone', host, 2, timestamp, timestamp
+            FROM events WHERE id = 'expired'
+          `;
+          yield* sql`
+            UPDATE issues SET count = count + 3
+            WHERE id = ${issueFor("late")}
+          `;
+          yield* sql`
+            UPDATE issues SET count = count + 2
+            WHERE id = ${issueFor("expired")}
+          `;
+
+          yield* settleContainerLevels().pipe(sql.withTransaction);
+        }).pipe(Effect.provide(database));
+
+        const first = yield* snapshot.pipe(Effect.provide(database));
+
+        yield* settleContainerLevels().pipe(Effect.provide(database));
+
+        const second = yield* snapshot.pipe(Effect.provide(database));
+
+        yield* store.add([
+          error("next", "app", {
+            message: "sync failed at 2027-01-01T00:00:00Z",
+          }),
+        ]);
+
+        return {
+          first,
+          second,
+          joined: yield* snapshot.pipe(Effect.provide(database)),
+        };
+      }),
+    );
+
+    const statuses = (state: typeof first) =>
+      Object.fromEntries(
+        state.issues.map((issue) => [issue.id, [issue.status, issue.count]]),
+      );
+
+    expect(statuses(first)).toEqual({
+      [issueFor("warned")]: ["resolved", 1],
+      [issueFor("muted")]: ["muted", 1],
+      [issueFor("worth")]: ["open", 1],
+      [issueFor("noted")]: ["open", 1],
+      [issueFor("mixed-warn")]: ["open", 2],
+      [issueFor("expired")]: ["open", 3],
+      // Merged into the one seen first, with the expired events counted
+      [issueFor("early")]: ["open", 5],
+      [issueFor("kept")]: ["open", 1],
+      [issueFor("apart")]: ["open", 1],
+    });
+    expect(
+      first.issues.find((issue) => issue.id === issueFor("early"))?.title,
+    ).toBe("app: sync failed at <timestamp>");
+    expect(first.redirects).toEqual([
+      { id: issueFor("late"), issue_id: issueFor("early") },
+    ]);
+    expect(first.labels).toContainEqual(
+      expect.objectContaining({ issue_id: issueFor("early"), worth: 0 }),
+    );
+    expect(first.notes).toContainEqual({
+      issue_id: issueFor("early"),
+      created_by: "cli",
+    });
+    expect(first.notes).toContainEqual({
+      issue_id: issueFor("warned"),
+      created_by: "server",
+    });
+    expect(second).toEqual(first);
+    expect(statuses(joined)).toEqual({
+      ...statuses(first),
+      [issueFor("early")]: ["open", 6],
+    });
+  }, 30_000);
 });

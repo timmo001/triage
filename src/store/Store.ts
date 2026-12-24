@@ -33,6 +33,7 @@ import {
   redactGeneric,
 } from "../redact.js";
 import * as Rules from "./rules.js";
+import { isContainerInfoOrWarning } from "../level.js";
 
 export class StoreError extends Schema.TaggedError<StoreError>()("StoreError", {
   cause: Schema.Defect(),
@@ -975,6 +976,611 @@ export const mergeBursts = Effect.fnUntraced(function* () {
   return merged;
 });
 
+/** The note on an issue that `0025_container_levels` resolves. */
+const containerNote =
+  "Resolved by Triage: every line in this issue is information or a warning that a container wrote to its error output, not an error. Triage no longer collects these as errors.";
+
+/**
+ * Whether every stored event of an issue is a container's info or warning
+ * line, reading no further than the first that isn't.
+ */
+const onlyContainerInfoOrWarning = Effect.fnUntraced(function* (id: string) {
+  const sql = yield* SqlClient.SqlClient;
+  let after = { timestamp: Number.MIN_SAFE_INTEGER, rowid: 0 };
+
+  while (true) {
+    const rows = yield* sql<{
+      rowid: number;
+      timestamp: number;
+      data: string;
+    }>`
+      SELECT rowid, timestamp, data FROM events
+      WHERE issue_id = ${id}
+        AND (timestamp, rowid) > (${after.timestamp}, ${after.rowid})
+      ORDER BY timestamp, rowid LIMIT 100
+    `;
+
+    for (const row of rows) {
+      const event = yield* Effect.option(decodeEvent(row.data));
+
+      if (Option.isNone(event) || !isContainerInfoOrWarning(event.value)) {
+        return false;
+      }
+    }
+
+    const end = rows.at(-1);
+
+    if (end === undefined) {
+      return true;
+    }
+
+    after = end;
+  }
+});
+
+/**
+ * Resolve open issues made only of containers' info and warning lines, and
+ * return the IDs of those resolved for it. An issue a person muted, labelled
+ * worth fixing or wrote on stays, as does one with expired events that no
+ * stored event speaks for.
+ */
+const resolveContainerLines = Effect.fnUntraced(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  const candidates = yield* sql<{ id: string }>`
+    SELECT id FROM issues
+    WHERE status = 'open' AND kind = 'LogError'
+      AND EXISTS (SELECT 1 FROM events WHERE events.issue_id = issues.id)
+      AND NOT EXISTS (
+        SELECT 1 FROM labels
+        WHERE labels.issue_id = issues.id AND labels.worth = 1
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM notes
+        WHERE notes.issue_id = issues.id AND notes.text != ''
+          AND coalesce(notes.created_by, '') != 'server'
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM event_tallies AS tally
+        WHERE tally.issue_id = issues.id AND NOT EXISTS (
+          SELECT 1 FROM events
+          WHERE events.issue_id = tally.issue_id
+            AND events.fingerprint = tally.fingerprint
+        )
+      )
+  `;
+
+  const now = yield* Clock.currentTimeMillis;
+
+  for (const { id } of candidates) {
+    if (!(yield* onlyContainerInfoOrWarning(id))) {
+      continue;
+    }
+
+    yield* sql`
+      UPDATE issues SET status = 'resolved', resolved_at = ${now},
+        regressed_at = NULL
+      WHERE id = ${id}
+    `;
+    yield* sql`
+      INSERT INTO notes ${sql.insert({
+        issue_id: id,
+        created_at: now,
+        created_by: "server",
+        status: "resolved",
+        text: containerNote,
+      })}
+    `;
+  }
+
+  // Every issue resolved for this, so a second run leaves them alone too
+  const resolved = yield* sql<{ id: string }>`
+    SELECT id FROM issues
+    WHERE status = 'resolved' AND EXISTS (
+      SELECT 1 FROM notes
+      WHERE notes.issue_id = issues.id AND notes.created_by = 'server'
+        AND notes.text = ${containerNote}
+    )
+  `;
+
+  return new Set(resolved.map(({ id }) => id));
+});
+
+/** How many events a fingerprint's became each new one. */
+type Became = Map<string, Map<string, number>>;
+
+const countBecame = (became: Became, key: string, fingerprint: string) => {
+  const counts = became.get(key) ?? new Map<string, number>();
+
+  counts.set(fingerprint, (counts.get(fingerprint) ?? 0) + 1);
+  became.set(key, counts);
+};
+
+/** The fingerprint most of them became. */
+const mostBecame = (counts: ReadonlyMap<string, number> | undefined) =>
+  counts === undefined
+    ? undefined
+    : [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+
+const issueFingerprintKey = (issueId: string, fingerprint: string) =>
+  `${issueId}\u0000${fingerprint}`;
+
+/**
+ * Work out the log errors' fingerprints again and store them on their events,
+ * for every issue but those in `leave`. Returns what each old fingerprint
+ * became, over all and in each issue, leaving out those that stay as they are.
+ */
+const refingerprintEvents = Effect.fnUntraced(function* (
+  leave: ReadonlySet<string>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+
+  // One pass over the table: by its indexes this reads it all out of order
+  const groups = (yield* sql<{
+    issue_id: string;
+    fingerprint: string;
+    earliest: number;
+    latest: number;
+  }>`
+    SELECT issue_id, fingerprint, MIN(rowid) AS earliest, MAX(rowid) AS latest
+    FROM events NOT INDEXED
+    WHERE fingerprint >= 'log|' AND fingerprint < 'log}'
+    GROUP BY issue_id, fingerprint
+  `).filter((group) => !leave.has(group.issue_id));
+
+  // A group's lines share a template, so its ends show whether it changes
+  // without reading every event
+  const changing = new Set<string>();
+
+  for (const rowids of Arr.chunksOf(
+    groups.flatMap((group) => [group.earliest, group.latest]),
+    500,
+  )) {
+    const rows = yield* sql<{ fingerprint: string; data: string }>`
+      SELECT fingerprint, data FROM events WHERE rowid IN ${sql.in(rowids)}
+    `;
+
+    for (const row of rows) {
+      const event = yield* Effect.option(decodeEvent(row.data));
+
+      if (
+        Option.isSome(event) &&
+        Fingerprint.fingerprint(event.value) !== row.fingerprint
+      ) {
+        changing.add(row.fingerprint);
+      }
+    }
+  }
+
+  const became: Became = new Map();
+  const becameIn: Became = new Map();
+
+  if (changing.size === 0) {
+    return { became, becameIn };
+  }
+
+  const changingJson = JSON.stringify([...changing]);
+  let last = 0;
+
+  while (true) {
+    const rows = yield* sql<{
+      rowid: number;
+      issue_id: string;
+      fingerprint: string;
+      data: string;
+    }>`
+      SELECT rowid, issue_id, fingerprint, data FROM events NOT INDEXED
+      WHERE rowid > ${last}
+        AND fingerprint IN (SELECT value FROM json_each(${changingJson}))
+      ORDER BY rowid LIMIT 1000
+    `;
+
+    const end = rows.at(-1);
+
+    if (end === undefined) {
+      return { became, becameIn };
+    }
+
+    last = end.rowid;
+
+    const moved = new Map<string, Array<number>>();
+
+    for (const row of rows) {
+      if (leave.has(row.issue_id)) {
+        continue;
+      }
+
+      const event = yield* Effect.option(decodeEvent(row.data));
+
+      const next = Option.match(event, {
+        onNone: () => row.fingerprint,
+        onSome: Fingerprint.fingerprint,
+      });
+
+      countBecame(became, row.fingerprint, next);
+      countBecame(
+        becameIn,
+        issueFingerprintKey(row.issue_id, row.fingerprint),
+        next,
+      );
+
+      if (next !== row.fingerprint) {
+        const rowids = moved.get(next) ?? [];
+
+        rowids.push(row.rowid);
+        moved.set(next, rowids);
+      }
+    }
+
+    for (const [fingerprint, rowids] of moved) {
+      yield* sql`
+        UPDATE events SET fingerprint = ${fingerprint}
+        WHERE rowid IN ${sql.in(rowids)}
+      `;
+    }
+  }
+});
+
+/**
+ * Pairs of issues a person took apart, which a new fingerprint mustn't bring
+ * back together.
+ */
+const keptApart = Effect.fnUntraced(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  const redirects = new Map(
+    (yield* sql<{ id: string; issue_id: string }>`
+      SELECT id, issue_id FROM issue_redirects
+    `).map((row) => [row.id, row.issue_id]),
+  );
+
+  const pairs = yield* sql<{ one: string; other: string }>`
+    SELECT issue_id AS one, substr(text, length('Unmerged from ') + 1) AS other
+    FROM notes
+    WHERE text LIKE 'Unmerged from %' AND coalesce(created_by, '') != 'server'
+    UNION ALL
+    SELECT rule_splits.issue_id AS one, issue_fingerprints.issue_id AS other
+    FROM rule_splits
+    JOIN issue_fingerprints USING (fingerprint)
+  `;
+
+  const apart = new Map<string, Set<string>>();
+
+  for (const pair of pairs) {
+    const one = redirects.get(pair.one) ?? pair.one;
+    const other = redirects.get(pair.other) ?? pair.other;
+
+    if (one !== other) {
+      apart.set(one, (apart.get(one) ?? new Set()).add(other));
+      apart.set(other, (apart.get(other) ?? new Set()).add(one));
+    }
+  }
+
+  return apart;
+});
+
+/**
+ * Merge issues that share a new fingerprint, as `Store.merge` does, keeping
+ * the one seen first.
+ */
+const mergeSameFault = Effect.fnUntraced(function* (
+  ids: ReadonlyArray<string>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+
+  const rows = yield* sql<{
+    id: string;
+    fingerprint: string;
+    kind: Issue.Kind;
+    title: string;
+    first_seen: number;
+    count: number;
+    status: string;
+    resolved_at: number | null;
+    regressed_at: number | null;
+  }>`SELECT * FROM issues WHERE id IN ${sql.in(ids)}`;
+
+  const [kept, ...rest] = [...rows].sort(
+    (a, b) =>
+      a.first_seen - b.first_seen ||
+      b.count - a.count ||
+      (a.id < b.id ? -1 : 1),
+  );
+
+  if (kept === undefined || rest.length === 0) {
+    return;
+  }
+
+  const cause = rest.reduce(
+    (best, row) =>
+      causeOrder.indexOf(row.kind) < causeOrder.indexOf(best.kind) ? row : best,
+    kept,
+  );
+
+  const merged = mergedStatus(rows);
+
+  for (const { id } of rest) {
+    yield* absorb(id, kept.id);
+    yield* moveTallies({ from: id, to: kept.id });
+    yield* sql`
+      INSERT OR IGNORE INTO rule_splits (fingerprint, issue_id)
+      SELECT fingerprint, ${kept.id} FROM rule_splits WHERE issue_id = ${id}
+    `;
+    yield* sql`DELETE FROM rule_splits WHERE issue_id = ${id}`;
+  }
+
+  yield* sql`
+    UPDATE issues SET
+      fingerprint = ${cause.fingerprint},
+      kind = ${cause.kind},
+      title = ${cause.title},
+      status = ${merged.status},
+      resolved_at = ${merged.resolvedAt},
+      regressed_at = ${merged.regressedAt}
+    WHERE id = ${kept.id}
+  `;
+  yield* recountIssue(kept.id);
+  yield* sql`
+    INSERT INTO notes ${sql.insert({
+      issue_id: kept.id,
+      created_at: yield* Clock.currentTimeMillis,
+      created_by: "server",
+      status: null,
+      text: `Merged ${rest.map((row) => row.id).join(", ")} as the same fault`,
+    })}
+  `;
+});
+
+/**
+ * Group the log errors of every issue but those in `leave` by their new
+ * fingerprints, in every table that holds one, merging the issues that now
+ * share one.
+ */
+const regroupLogErrors = Effect.fnUntraced(function* (
+  leave: ReadonlySet<string>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const apart = yield* keptApart();
+  const { became, becameIn } = yield* refingerprintEvents(leave);
+
+  const nextIn = (issueId: string, fingerprint: string) =>
+    leave.has(issueId)
+      ? fingerprint
+      : (mostBecame(becameIn.get(issueFingerprintKey(issueId, fingerprint))) ??
+        mostBecame(became.get(fingerprint)) ??
+        fingerprint);
+
+  const tallies = yield* sql<{ issue_id: string; fingerprint: string }>`
+    SELECT DISTINCT issue_id, fingerprint FROM event_tallies
+  `;
+
+  for (const tally of tallies) {
+    const next = nextIn(tally.issue_id, tally.fingerprint);
+
+    if (next === tally.fingerprint) {
+      continue;
+    }
+
+    yield* sql`
+      INSERT INTO event_tallies (issue_id, fingerprint, host, rule, count,
+        first_seen, last_seen)
+      SELECT issue_id, ${next}, host, rule, count, first_seen, last_seen
+      FROM event_tallies
+      WHERE issue_id = ${tally.issue_id}
+        AND fingerprint = ${tally.fingerprint}
+      ON CONFLICT (issue_id, fingerprint, host, rule) DO UPDATE SET
+        count = count + excluded.count,
+        first_seen = min(first_seen, excluded.first_seen),
+        last_seen = max(last_seen, excluded.last_seen)
+    `;
+    yield* sql`
+      DELETE FROM event_tallies
+      WHERE issue_id = ${tally.issue_id}
+        AND fingerprint = ${tally.fingerprint}
+    `;
+  }
+
+  const splits = yield* sql<{ fingerprint: string; issue_id: string }>`
+    SELECT fingerprint, issue_id FROM rule_splits
+  `;
+
+  for (const split of splits) {
+    const next = [...(became.get(split.fingerprint)?.keys() ?? [])];
+
+    for (const fingerprint of next) {
+      yield* sql`
+        INSERT OR IGNORE INTO rule_splits ${sql.insert({
+          fingerprint,
+          issue_id: split.issue_id,
+        })}
+      `;
+    }
+
+    if (next.length > 0 && !next.includes(split.fingerprint)) {
+      yield* sql`
+        DELETE FROM rule_splits
+        WHERE fingerprint = ${split.fingerprint}
+          AND issue_id = ${split.issue_id}
+      `;
+    }
+  }
+
+  const identities = yield* sql<{ id: string; fingerprint: string }>`
+    SELECT id, fingerprint FROM issues
+  `;
+
+  for (const issue of identities) {
+    const next = nextIn(issue.id, issue.fingerprint);
+
+    if (next !== issue.fingerprint) {
+      yield* sql`UPDATE issues SET fingerprint = ${next} WHERE id = ${issue.id}`;
+    }
+  }
+
+  // Who claims each fingerprint now, and whether by itself or only by a burst
+  const owned = yield* sql<{
+    fingerprint: string;
+    issue_id: string;
+    rule: string | null;
+  }>`SELECT fingerprint, issue_id, rule FROM issue_fingerprints`;
+
+  const claims = new Map<string, Array<(typeof owned)[number]>>();
+  const changed = new Set<string>();
+  const stale: Array<string> = [];
+
+  for (const row of owned) {
+    const counts = leave.has(row.issue_id)
+      ? undefined
+      : became.get(row.fingerprint);
+
+    const next = [...(counts?.keys() ?? [row.fingerprint])];
+
+    if (next.some((fingerprint) => fingerprint !== row.fingerprint)) {
+      stale.push(row.fingerprint);
+
+      for (const fingerprint of next) {
+        changed.add(fingerprint);
+      }
+    }
+
+    for (const fingerprint of next) {
+      const claimed = claims.get(fingerprint) ?? [];
+
+      claimed.push(row);
+      claims.set(fingerprint, claimed);
+    }
+  }
+
+  // Which issues are to be one: those that each have a claim of their own on
+  // the same fingerprint. A later line of a burst isn't reason enough.
+  const groupOf = new Map<string, Set<string>>();
+
+  const group = (id: string) => groupOf.get(id) ?? new Set([id]);
+
+  for (const fingerprint of changed) {
+    const [first, ...others] = (claims.get(fingerprint) ?? []).filter(
+      (claim) => claim.rule === null,
+    );
+
+    if (first === undefined) {
+      continue;
+    }
+
+    for (const other of others) {
+      const into = group(first.issue_id);
+      const from = group(other.issue_id);
+
+      if (
+        into.has(other.issue_id) ||
+        [...into].some((id) =>
+          [...from].some((foreign) => apart.get(id)?.has(foreign) === true),
+        )
+      ) {
+        continue;
+      }
+
+      const joined = new Set([...into, ...from]);
+
+      for (const id of joined) {
+        groupOf.set(id, joined);
+      }
+    }
+  }
+
+  for (const ids of new Set(groupOf.values())) {
+    yield* mergeSameFault([...ids]);
+  }
+
+  // Each changed fingerprint goes to one issue: its own claim before a burst's,
+  // then the issue seen first
+  for (const fingerprints of Arr.chunksOf([...stale, ...changed], 500)) {
+    yield* sql`
+      DELETE FROM issue_fingerprints
+      WHERE ${sql.in("fingerprint", fingerprints)}
+    `;
+  }
+
+  for (const fingerprint of changed) {
+    const claimed = claims.get(fingerprint) ?? [];
+    const own = claimed.filter((claim) => claim.rule === null);
+
+    const wanted = (own.length > 0 ? own : claimed).flatMap((claim) => [
+      ...group(claim.issue_id),
+    ]);
+
+    const [owner] = yield* sql<{ id: string }>`
+      SELECT id FROM issues WHERE id IN ${sql.in(wanted)}
+      ORDER BY first_seen, count DESC, id LIMIT 1
+    `;
+
+    // A claim can be left over from an issue that's gone
+    const issueId = owner?.id ?? claimed[0]?.issue_id;
+
+    if (issueId !== undefined) {
+      yield* sql`
+        INSERT INTO issue_fingerprints ${sql.insert({
+          fingerprint,
+          issue_id: issueId,
+          rule: own.length > 0 ? null : (claimed[0]?.rule ?? null),
+        })}
+      `;
+    }
+  }
+});
+
+/**
+ * Title each log error again from its latest event, but those in `leave`,
+ * since titles leave out more of what changes between lines now.
+ */
+const retitleLogErrors = Effect.fnUntraced(function* (
+  leave: ReadonlySet<string>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+
+  const issues = yield* sql<{
+    id: string;
+    fingerprint: string;
+    title: string;
+  }>`SELECT id, fingerprint, title FROM issues WHERE kind = 'LogError'`;
+
+  for (const issue of issues) {
+    if (leave.has(issue.id)) {
+      continue;
+    }
+
+    const [row] = yield* sql<{ data: string }>`
+      SELECT data FROM events
+      WHERE issue_id = ${issue.id} AND fingerprint = ${issue.fingerprint}
+      ORDER BY timestamp DESC LIMIT 1
+    `;
+
+    if (row === undefined) {
+      continue;
+    }
+
+    const event = yield* Effect.option(decodeEvent(row.data));
+    const title = Option.map(event, Issue.title);
+
+    if (Option.isSome(title) && title.value !== issue.title) {
+      yield* sql`UPDATE issues SET title = ${title.value} WHERE id = ${issue.id}`;
+    }
+  }
+});
+
+/**
+ * Containers' lines are read by their own level now, so issues that were only
+ * their info and warnings are resolved, and the rest of the log errors grouped
+ * and titled by their new fingerprints. What's resolved keeps its old
+ * fingerprints: nothing new joins it. Runs once, in the
+ * `0025_container_levels` migration, and is exported for its test.
+ */
+export const settleContainerLevels = Effect.fnUntraced(function* () {
+  const resolved = yield* resolveContainerLines();
+
+  yield* regroupLogErrors(resolved);
+  yield* retitleLogErrors(resolved);
+});
+
 const migrationSteps = {
   "0001_events_and_issues": Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -1654,6 +2260,8 @@ const migrationSteps = {
 
     yield* sql`CREATE INDEX event_tallies_host ON event_tallies (host)`;
   }),
+  // Containers' info and warnings resolved, and log errors regrouped
+  "0025_container_levels": settleContainerLevels(),
 };
 
 const migrations = SqliteMigrator.fromRecord(migrationSteps);
