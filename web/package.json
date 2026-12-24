@@ -12,7 +12,7 @@
     "@effect/platform-browser": "4.2.2",
     "@mdi/js": "7.4.47",
     "@tanstack/lit-table": "9.3.7",
-    "@tanstack/lit-virtual": "3.16.3",
+    "@tanstack/lit-virtual": "3.16.4",
     "@timmo001/effect-triage": "workspace:*",
     "@timmo001/groundwork-pwa": "0.85.0",
     "@timmo001/groundwork-tokens": "0.85.0",
