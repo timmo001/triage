@@ -23,6 +23,9 @@ export const pwa: Pick<Pwa, "canInstall" | "install" | "worker"> =
 
 export const themeKey: string = "triage:theme";
 
+/** Whether the theme and mode follow a page that frames this one. */
+export const followHost: boolean = false;
+
 /** Where the search keeps what was picked before; empty keeps nothing. */
 export const searchHistoryKey: string = "triage";
 

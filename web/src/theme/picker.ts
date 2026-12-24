@@ -4,7 +4,7 @@ import type { GwThemePicker } from "@timmo001/groundwork-ui/gw-theme-picker.ts";
 import { on } from "@timmo001/groundwork-ui/on.ts";
 import { pageTheme, type ThemeMode } from "@timmo001/groundwork-tokens/page";
 import { Predicate } from "effect";
-import { themeKey } from "../env.js";
+import { followHost, themeKey } from "../env.js";
 import { themeChoices, themeOptions } from "./options.js";
 import { stateTones } from "./tones.js";
 
@@ -12,6 +12,7 @@ export const page = pageTheme({
   ...themeOptions,
   // Not in options.ts, which scripts read outside a browser
   key: themeKey,
+  followHost,
   themes: themeChoices,
   tones: stateTones,
   // For the WebMCP theme tools, so an agent can pick Triage's own theme too

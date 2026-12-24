@@ -7,6 +7,7 @@ import type * as Env from "../env.js";
 import { data } from "./data.js";
 import { fakeServer } from "./server.js";
 import { demoStorage } from "./storage.js";
+import { demoThemeOptions } from "./theme.js";
 
 /** Why the demo's controls are off. */
 export const readOnly = "The demo is read only." satisfies typeof Env.readOnly;
@@ -74,6 +75,9 @@ export const pageHref = ((path: string) =>
 export const currentPage = (() =>
   `/${location.hash.replace(/^#\/?/, "")}`) satisfies typeof Env.currentPage;
 
-export const themeKey = "triage-demo:theme" satisfies typeof Env.themeKey;
+export const themeKey = demoThemeOptions.key satisfies typeof Env.themeKey;
+
+export const followHost =
+  demoThemeOptions.followHost satisfies typeof Env.followHost;
 
 export const searchHistoryKey = "" satisfies typeof Env.searchHistoryKey;

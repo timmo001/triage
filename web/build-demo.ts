@@ -9,6 +9,7 @@
 import path from "node:path";
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import { Api, Event, Fingerprint, Issue } from "@timmo001/effect-triage";
+import { themeBootScript } from "@timmo001/groundwork-tokens/choices";
 import {
   ConfigProvider,
   Console,
@@ -27,6 +28,7 @@ import {
   fixtures,
   users,
 } from "./src/demo/fixtures.ts";
+import { demoThemeOptions } from "./src/demo/theme.ts";
 
 const root = import.meta.dir;
 
@@ -224,10 +226,17 @@ export const data = ${JSON.stringify(data)};`,
     );
   }
 
-  yield* fs.rename(
-    path.join(outDir, "demo.html"),
+  const page = yield* fs.readFileString(path.join(outDir, "demo.html"));
+
+  // Before the first paint, so the docs' theme doesn't flash in late
+  yield* fs.writeFileString(
     path.join(outDir, "index.html"),
+    page.replace(
+      "</head>",
+      () => `<script>${themeBootScript(demoThemeOptions)}</script></head>`,
+    ),
   );
+  yield* fs.remove(path.join(outDir, "demo.html"));
 });
 
 if (import.meta.main) {
