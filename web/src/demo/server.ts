@@ -94,6 +94,9 @@ const api = (data: DemoData, openedAt: number) => {
         setLabel: unused,
         merge: unused,
         unmerge: unused,
+        remove: unused,
+        removeEvent: unused,
+        removeHostEvents: unused,
       }),
     ),
     HttpApiBuilder.group(Api.Api, "hosts", (handlers) =>

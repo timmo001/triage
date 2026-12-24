@@ -58,6 +58,16 @@ export const shared = [
       cursor: default;
     }
 
+    /* Turned off by changes(), which leaves it focusable */
+    [data-read-only],
+    gw-button[data-read-only]::part(button) {
+      cursor: default;
+    }
+
+    [data-read-only] {
+      opacity: 0.5;
+    }
+
     button.icon-only {
       padding: var(--triage-space-1-5);
     }

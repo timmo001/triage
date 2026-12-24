@@ -61,6 +61,7 @@ import {
   stoppedBy,
   type TriageDelete,
 } from "./triage-delete.js";
+import { changes } from "./read-only.js";
 import "@timmo001/groundwork-ui/define/gw-divider.ts";
 import "@timmo001/groundwork-ui/define/gw-skeleton.ts";
 import "@timmo001/groundwork-ui/define/layout.ts";
@@ -686,6 +687,7 @@ export class TriageIssue extends LitElement {
             </dd>
           </dl>
           <textarea
+            ${changes()}
             class="note-input"
             aria-label=${t("notes.input")}
             placeholder=${t("notes.placeholder")}
@@ -705,7 +707,7 @@ export class TriageIssue extends LitElement {
                   variant="neutral"
                   appearance="outlined"
                   icon=${path}
-                  ?disabled=${this.#setStatus.value.waiting}
+                  ${changes(this.#setStatus.value.waiting)}
                   @click=${() => this.#changeStatus(value.issue.id, status)}
                   >${label}</gw-button
                 >
@@ -716,7 +718,7 @@ export class TriageIssue extends LitElement {
               variant="neutral"
               appearance="outlined"
               icon=${mdiNoteTextOutline}
-              ?disabled=${this.note.trim() === "" || this.#addNote.value.waiting}
+              ${changes(this.note.trim() === "" || this.#addNote.value.waiting)}
               @click=${() => this.#saveNote(value.issue.id)}
               >${t("notes.add")}</gw-button
             >
@@ -726,6 +728,7 @@ export class TriageIssue extends LitElement {
               variant="danger"
               appearance="outlined"
               icon=${mdiDeleteOutline}
+              ${changes()}
               @click=${(event: MouseEvent) =>
                 this.#ask(event, this.#issueDeletion(value))}
               >${t("delete.issue")}</gw-button
@@ -768,7 +771,7 @@ export class TriageIssue extends LitElement {
               ([text, label, path]) => html`
                 <button
                   aria-pressed=${value.label === label}
-                  ?disabled=${this.#setLabel.value.waiting}
+                  ${changes(this.#setLabel.value.waiting)}
                   @click=${() => this.#changeLabel(value.issue.id, label)}
                 >
                   ${icon(path)} ${text}
@@ -933,7 +936,7 @@ export class TriageIssue extends LitElement {
                   : html`<span class="muted-text">${rules[rule]}</span>`
               }
               <button
-                ?disabled=${this.#unmerge.value.waiting}
+                ${changes(this.#unmerge.value.waiting)}
                 @click=${() => this.#splitOut(review.issue.id, fingerprint)}
               >
                 ${icon(mdiCallSplit)} ${t("fingerprints.unmerge")}
@@ -1463,6 +1466,7 @@ const renderHosts = (
             appearance="plain"
             labels="hide"
             icon=${mdiDeleteOutline}
+            ${changes()}
             @click=${(event: MouseEvent) => onDelete(event, host)}
             >${t("delete.hostEventsNamed", { host: host.host })}</gw-button
           >
@@ -1682,6 +1686,7 @@ const renderEvent = (
       appearance="plain"
       labels="hide"
       icon=${mdiDeleteOutline}
+      ${changes()}
       @click=${onDelete}
       >${t("delete.event")}</gw-button
     >

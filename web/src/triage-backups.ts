@@ -19,6 +19,7 @@ import { css, html, LitElement, nothing } from "lit";
 import { customElement, query, state } from "lit/decorators.js";
 import { AtomController, registry } from "./AtomController.js";
 import { t } from "./i18n.js";
+import { changes } from "./read-only.js";
 import { shared } from "./styles.js";
 import {
   backupLink,
@@ -219,6 +220,7 @@ export class TriageBackups extends LitElement {
           <gw-button
             icon=${mdiArchiveArrowDownOutline}
             ?loading=${this.#create.value.waiting}
+            ${changes()}
             @click=${this.#make}
             >${t("backups.makeButton")}</gw-button
           >
@@ -252,7 +254,7 @@ export class TriageBackups extends LitElement {
                             appearance="plain"
                             icon=${mdiDownload}
                             labels="hide"
-                            ?disabled=${this.#link.value.waiting}
+                            ${changes(this.#link.value.waiting)}
                             label=${t("backups.downloadNamed", { name: backup.name })}
                             @click=${() => void this.#download(backup.name)}
                             >${t("backups.download")}</gw-button
@@ -263,6 +265,7 @@ export class TriageBackups extends LitElement {
                             icon=${mdiRestore}
                             labels="hide"
                             label=${t("backups.restoreNamed", { name: backup.name })}
+                            ${changes()}
                             @click=${() => this.#ask({ name: backup.name })}
                             >${t("backups.restore")}</gw-button
                           >
@@ -272,7 +275,7 @@ export class TriageBackups extends LitElement {
                             variant="danger"
                             icon=${mdiDeleteOutline}
                             labels="hide"
-                            ?disabled=${this.#remove.value.waiting}
+                            ${changes(this.#remove.value.waiting)}
                             label=${t("backups.deleteNamed", { name: backup.name })}
                             @click=${() => void this.#delete(backup.name)}
                             >${t("backups.delete")}</gw-button
@@ -288,7 +291,10 @@ export class TriageBackups extends LitElement {
         <h2>${t("backups.fromFile")}</h2>
         <p class="muted-text">${t("backups.fromFileHint")}</p>
         <div class="actions">
-          <gw-button icon=${mdiUpload} @click=${() => this.fileInput?.click()}
+          <gw-button
+            icon=${mdiUpload}
+            ${changes()}
+            @click=${() => this.fileInput?.click()}
             >${t("backups.fromFileButton")}</gw-button
           >
           <input

@@ -50,6 +50,7 @@ import { ref } from "lit/directives/ref.js";
 import { repeat } from "lit/directives/repeat.js";
 import { AtomController, registry } from "./AtomController.js";
 import { t } from "./i18n.js";
+import { changes } from "./read-only.js";
 import { shared } from "./styles.js";
 import {
   type BulkAction,
@@ -1079,7 +1080,7 @@ export class TriageIssues extends LitElement {
               appearance="outlined"
               labels="auto"
               icon=${path}
-              ?disabled=${busy}
+              ${changes(busy)}
               @click=${() => {
                 registry.set(bulkAction, { ids, action });
                 this.rowSelection = {};
@@ -1098,7 +1099,7 @@ export class TriageIssues extends LitElement {
                   appearance="outlined"
                   labels="auto"
                   icon=${mdiCallMerge}
-                  ?disabled=${busy}
+                  ${changes(busy)}
                   @click=${() => {
                     registry.set(mergeIssues, {
                       payload: { ids },
@@ -1117,7 +1118,7 @@ export class TriageIssues extends LitElement {
           appearance="outlined"
           labels="auto"
           icon=${mdiDeleteOutline}
-          ?disabled=${busy}
+          ${changes(busy)}
           @click=${(event: MouseEvent) => this.#askDelete(event, ids)}
           >${t("delete.action")}</gw-button
         >
