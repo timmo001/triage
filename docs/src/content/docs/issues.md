@@ -89,7 +89,7 @@ The issue page has the same three as buttons, and ticked issues can be deleted f
 
 Deleting an issue takes its events, fingerprints, decisions, suggested fixes, notes and label, and everything merged into it. Its links stop working. [Warnings](#in-a-browser) from its program go once no other issue has that program. If the same thing happens again, it starts a new issue.
 
-Deleting events works the issue's count, first and last seen and hosts out again. A suggested fix based on a deleted event goes with it, but notes stay. An issue left with no events is deleted. [Expired events](/setup/server#old-events) count as events, so deleting a host's events takes its expired counts too. If only expired counts are left, the issue keeps its title, which may quote a deleted event: delete the whole issue to be rid of it.
+Deleting events works the issue's count, first and last seen and hosts out again. A suggested fix based on a deleted event goes with it, and one still being written isn't saved, but notes stay. An issue left with no events is deleted. [Expired events](/setup/server#old-events) count as events, so deleting a host's events takes its expired counts too. If only expired counts are left, the issue keeps its title, which may quote a deleted event: delete the whole issue to be rid of it.
 
 An old link to an issue that was merged into another is refused rather than followed, so delete from the issue it joined.
 

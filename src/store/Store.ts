@@ -2066,7 +2066,8 @@ export class Store extends Context.Service<
       since: number,
     ): Effect.Effect<number, StoreError>;
     /**
-     * Store a model's suggestion, replacing any earlier one for the issue.
+     * Store a model's suggestion, replacing any earlier one for the issue,
+     * unless an event it was based on is no longer stored.
      * `by` is the worker that asked the model, or `server` or `cli`.
      */
     saveSuggestion(
@@ -4447,6 +4448,15 @@ export class Store extends Context.Service<
           SELECT id, ${suggestion.model}, ${yield* Clock.currentTimeMillis}, ${by},
             ${suggestion.issueCount}, ${suggestion.text}, ${suggestion.evidence}
           FROM issues WHERE id = ${suggestion.issueId}
+          -- Its text can quote events deleted while it was being written
+          AND NOT EXISTS (
+            SELECT 1 FROM json_each(${suggestion.evidence}) AS used
+            WHERE NOT EXISTS (
+              SELECT 1 FROM events
+              WHERE events.host = json_extract(used.value, '$.host')
+                AND events.id = json_extract(used.value, '$.id')
+            )
+          )
           ON CONFLICT (issue_id, model) DO UPDATE SET
             suggested_at = excluded.suggested_at,
             suggested_by = excluded.suggested_by,

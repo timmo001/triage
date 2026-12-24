@@ -1495,6 +1495,10 @@ describe("Store deletes", () => {
       yield* store.saveSuggestion(suggestion(id, "other", [beta]), "test");
 
       const one = yield* store.deleteEvent(id, "omarchy", "desktop-7");
+
+      // One still being written when its event was deleted
+      yield* store.saveSuggestion(suggestion(id, "late", [latest]), "test");
+
       const afterOne = Option.getOrThrow(yield* store.review(id, 20));
       const host = yield* store.deleteHostEvents(id, "omarchy");
       const afterHost = Option.getOrThrow(yield* store.review(id, 20));
