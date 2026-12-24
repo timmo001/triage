@@ -22,7 +22,7 @@ ARGUMENTS
   issue string    The issue's ID, or a link to its page in triage's web UI
 
 FLAGS
-  --limit, -n integer    The most issues to show, up to 50
+  --limit, -n integer    The most issues to show, up to 50 (default: 10)
   --json                 Print JSON
   --server string        Read the issues on the server at this URL, or $TRIAGE_SERVER, as the admin in $TRIAGE_ADMIN_TOKEN, instead of the server database on this machine
 ```

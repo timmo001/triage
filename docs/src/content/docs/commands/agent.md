@@ -29,7 +29,7 @@ USAGE
   triage agent tools [flags]
 
 FLAGS
-  --json    Print JSON (the only format)
+  --json    Print JSON (the only format) (default: true)
 ```
 
 ## `triage agent call`

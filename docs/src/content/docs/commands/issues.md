@@ -19,8 +19,8 @@ USAGE
   triage issues [flags]
 
 FLAGS
-  --limit, -n integer    The most issues to show
-  --offset integer       How many issues to skip first
+  --limit, -n integer    The most issues to show (default: 20)
+  --offset integer       How many issues to skip first (default: 0)
   --search, -s string    Only issues whose title contains this, ignoring case
   --state choice         Only issues in this state. Repeat for several (choices: regressed, new, ongoing, quiet, resolved, muted)
   --kind choice          Only issues of this kind. Repeat for several (choices: Crash, UnitFailure, OutOfMemory, LogError)
