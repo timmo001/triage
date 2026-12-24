@@ -56,6 +56,8 @@ run = "bun run typecheck"
 [tasks.test]
 description = "Run tests"
 depends = ["install"]
+# The server tests load it from source, which rebuilds web/dist as build does
+wait_for = ["build"]
 run = "bun run test"
 
 [tasks.lint]

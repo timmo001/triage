@@ -46,6 +46,40 @@ export class IssueNotFound extends Schema.TaggedError<IssueNotFound>()(
   }
 }
 
+/**
+ * A delete named an issue that was merged into another. It isn't followed
+ * like other actions, since it can't be undone.
+ */
+export class IssueRedirected extends Schema.TaggedError<IssueRedirected>()(
+  "IssueRedirected",
+  { id: Schema.String, targetId: Schema.String },
+  { httpApiStatus: 409 },
+) {
+  override get message() {
+    return `Issue ${this.id} was merged into ${this.targetId}, so delete from that one`;
+  }
+}
+
+export class EventNotFound extends Schema.TaggedError<EventNotFound>()(
+  "EventNotFound",
+  { id: Schema.String, host: Schema.String, eventId: Schema.String },
+  { httpApiStatus: 404 },
+) {
+  override get message() {
+    return `Issue ${this.id} has no event ${this.eventId} from ${this.host}`;
+  }
+}
+
+export class HostEventsNotFound extends Schema.TaggedError<HostEventsNotFound>()(
+  "HostEventsNotFound",
+  { id: Schema.String, host: Schema.String },
+  { httpApiStatus: 404 },
+) {
+  override get message() {
+    return `Issue ${this.id} has no events from ${this.host}`;
+  }
+}
+
 export class NothingToMerge extends Schema.TaggedError<NothingToMerge>()(
   "NothingToMerge",
   { ids: Schema.Array(Schema.String) },
@@ -487,6 +521,27 @@ export const Merged = Schema.Struct({
 
 export interface Merged extends Schema.Schema.Type<typeof Merged> {}
 
+/** A deleted issue, and how many events it had, stored and expired. */
+export const DeletedIssue = Schema.Struct({
+  id: Schema.String,
+  events: Schema.Int,
+});
+
+export interface DeletedIssue extends Schema.Schema.Type<typeof DeletedIssue> {}
+
+/**
+ * How many events were deleted from an issue, stored and expired, and whether
+ * none were left, which deletes the issue too.
+ */
+export const DeletedEvents = Schema.Struct({
+  deleted: Schema.Int,
+  issueDeleted: Schema.Boolean,
+});
+
+export interface DeletedEvents extends Schema.Schema.Type<
+  typeof DeletedEvents
+> {}
+
 /**
  * How close another issue's event must be, before or after one of an issue's
  * latest events on the same host, to count as around the same time, in
@@ -742,6 +797,31 @@ export class IssuesGroup extends HttpApiGroup.make("issues")
       success: Schema.Struct({ id: Schema.String }),
       error: [IssueNotFound, FingerprintNotFound, NothingToUnmerge],
     }),
+    /**
+     * Delete an issue and everything it owns. It can't be undone, and the
+     * same fault afterwards starts a new issue.
+     */
+    HttpApiEndpoint.delete("remove", "/:id", {
+      params: { id: Schema.String },
+      success: DeletedIssue,
+      error: [IssueNotFound, IssueRedirected],
+    }),
+    /** Delete one event. An issue left with none is deleted. */
+    HttpApiEndpoint.delete("removeEvent", "/:id/events/:host/:eventId", {
+      params: {
+        id: Schema.String,
+        host: Schema.String,
+        eventId: Schema.String,
+      },
+      success: DeletedEvents,
+      error: [IssueNotFound, IssueRedirected, EventNotFound],
+    }),
+    /** Delete all of an issue's events from a host, the expired ones too. */
+    HttpApiEndpoint.delete("removeHostEvents", "/:id/hosts/:host", {
+      params: { id: Schema.String, host: Schema.String },
+      success: DeletedEvents,
+      error: [IssueNotFound, IssueRedirected, HostEventsNotFound],
+    }),
   )
   .middleware(AdminAuthorization)
   .prefix("/api/issues")
@@ -749,7 +829,7 @@ export class IssuesGroup extends HttpApiGroup.make("issues")
     OpenApi.annotations({
       title: "Issues",
       description:
-        "Events grouped by fingerprint, similar issues and their suggested fixes, resolving or muting them, notes on them, labelling them worth fixing or noise, and merging and unmerging them",
+        "Events grouped by fingerprint, similar issues and their suggested fixes, resolving or muting them, notes on them, labelling them worth fixing or noise, merging and unmerging them, and deleting them or their events",
     }),
   ) {}
 

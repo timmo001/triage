@@ -19,7 +19,12 @@ import {
   Schedule,
   Schema,
 } from "effect";
-import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
+import {
+  SqlClient,
+  type SqlError,
+  SqlSchema,
+  type Statement,
+} from "effect/sql";
 import {
   isKind,
   type Redaction,
@@ -39,6 +44,34 @@ export class IssueNotFound extends Schema.TaggedError<IssueNotFound>()(
 ) {
   override get message() {
     return `There's no issue ${this.issueId}`;
+  }
+}
+
+/** A delete named an issue that was merged into another, which it won't follow. */
+export class IssueRedirected extends Schema.TaggedError<IssueRedirected>()(
+  "IssueRedirected",
+  { issueId: Schema.String, targetId: Schema.String },
+) {
+  override get message() {
+    return `Issue ${this.issueId} was merged into ${this.targetId}`;
+  }
+}
+
+export class EventNotFound extends Schema.TaggedError<EventNotFound>()(
+  "EventNotFound",
+  { issueId: Schema.String, host: Schema.String, eventId: Schema.String },
+) {
+  override get message() {
+    return `Issue ${this.issueId} has no event ${this.eventId} from ${this.host}`;
+  }
+}
+
+export class HostEventsNotFound extends Schema.TaggedError<HostEventsNotFound>()(
+  "HostEventsNotFound",
+  { issueId: Schema.String, host: Schema.String },
+) {
+  override get message() {
+    return `Issue ${this.issueId} has no events from ${this.host}`;
   }
 }
 
@@ -1985,6 +2018,33 @@ export class Store extends Context.Service<
       string,
       IssueNotFound | FingerprintNotFound | NothingToUnmerge | StoreError
     >;
+    /**
+     * Delete an issue and everything it owns, freeing its fingerprints. Returns
+     * how many events it had, stored and expired.
+     */
+    deleteIssue(
+      issueId: string,
+    ): Effect.Effect<number, IssueNotFound | IssueRedirected | StoreError>;
+    /**
+     * Delete one of an issue's events, and the suggested fixes based on it. An
+     * issue left with no events is deleted.
+     */
+    deleteEvent(
+      issueId: string,
+      host: string,
+      eventId: string,
+    ): Effect.Effect<
+      Api.DeletedEvents,
+      IssueNotFound | IssueRedirected | EventNotFound | StoreError
+    >;
+    /** The same for all of an issue's events from a host, expired ones too. */
+    deleteHostEvents(
+      issueId: string,
+      host: string,
+    ): Effect.Effect<
+      Api.DeletedEvents,
+      IssueNotFound | IssueRedirected | HostEventsNotFound | StoreError
+    >;
     /** Every decision on a labelled issue. */
     labelledDecisions: Effect.Effect<
       ReadonlyArray<LabelledDecision>,
@@ -2023,6 +2083,9 @@ export class Store extends Context.Service<
   static readonly make = Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const windows = yield* stateWindows;
+
+    // Overwrite what's deleted, rather than leaving it readable in the file
+    yield* sql`PRAGMA secure_delete = ON`;
 
     const cursor = Effect.fn("Store.cursor")(
       function* (source: string) {
@@ -2198,6 +2261,10 @@ export class Store extends Context.Service<
           yield* sql`DELETE FROM redactions WHERE ${sql.in("token", chunk)}`;
         }
 
+        if (unheld.length > 0) {
+          yield* clearDeleted;
+        }
+
         return unheld.length;
       },
       Effect.mapError((cause) => new StoreError({ cause })),
@@ -2252,15 +2319,46 @@ export class Store extends Context.Service<
       return rows.length;
     }, sql.withTransaction);
 
+    const incrementalVacuum = Effect.map(
+      sql<{ auto_vacuum: number }>`PRAGMA auto_vacuum`,
+      // 2 is incremental
+      ([mode]) => mode?.auto_vacuum === 2,
+    );
+
+    /**
+     * After a delete has committed, give its pages back when that doesn't take
+     * rewriting the database, and empty the write-ahead log, which still holds
+     * what was there before.
+     */
+    const clearDeleted = Effect.gen(function* () {
+      if (yield* incrementalVacuum) {
+        yield* sql`PRAGMA incremental_vacuum`;
+      }
+
+      const [checkpoint] = yield* sql<{
+        busy: number;
+      }>`PRAGMA wal_checkpoint(TRUNCATE)`;
+
+      if (checkpoint?.busy !== 0) {
+        yield* Effect.logWarning(
+          "Couldn't empty the write-ahead log while it was in use, so it may still hold what was deleted",
+        );
+      }
+    }).pipe(
+      // The delete has happened, so it mustn't be reported as failed
+      Effect.catch((error) =>
+        Effect.logWarning(
+          `Couldn't clear deleted data from the database's files: ${error.message}`,
+        ),
+      ),
+    );
+
     /**
      * Give space freed by deleted rows back to the disk. The first time, switch
      * the database to incremental auto-vacuum, which takes rewriting it once.
      */
     const freeSpace = Effect.gen(function* () {
-      const [mode] = yield* sql<{ auto_vacuum: number }>`PRAGMA auto_vacuum`;
-
-      // 2 is incremental
-      if (mode?.auto_vacuum === 2) {
+      if (yield* incrementalVacuum) {
         yield* sql`PRAGMA incremental_vacuum`;
 
         return;
@@ -3498,18 +3596,15 @@ export class Store extends Context.Service<
 
     const saveDecision = Effect.fn("Store.saveDecision")(
       function* (decision: StoredDecision, by: string) {
+        // Nothing for a deleted issue: the same fault would start one with
+        // the same ID, and this answer would be waiting for it
         yield* sql`
-          INSERT INTO decisions ${sql.insert({
-            issue_id: decision.issueId,
-            model: decision.model,
-            decided_at: yield* Clock.currentTimeMillis,
-            decided_by: by,
-            issue_count: decision.issueCount,
-            worth: decision.worth,
-            severity: decision.severity,
-            cause: decision.cause,
-            answers: decision.answers,
-          })}
+          INSERT INTO decisions (issue_id, model, decided_at, decided_by,
+            issue_count, worth, severity, cause, answers)
+          SELECT id, ${decision.model}, ${yield* Clock.currentTimeMillis}, ${by},
+            ${decision.issueCount}, ${decision.worth}, ${decision.severity},
+            ${decision.cause}, ${decision.answers}
+          FROM issues WHERE id = ${decision.issueId}
           ON CONFLICT (issue_id, model) DO UPDATE SET
             decided_at = excluded.decided_at,
             decided_by = excluded.decided_by,
@@ -3704,9 +3799,114 @@ export class Store extends Context.Service<
     });
 
     /**
+     * A new, empty issue for a fingerprint leaving `source`, under its own ID
+     * unless that's taken. The caller moves its events and fingerprint in.
+     */
+    const startIssue = Effect.fnUntraced(function* (
+      source: typeof IssueRow.Type,
+      fingerprint: string,
+      state: {
+        readonly status: string;
+        readonly resolved_at: number | null;
+        readonly regressed_at: number | null;
+      },
+    ) {
+      const natural = Fingerprint.issueId(fingerprint);
+      const taken = yield* sql`SELECT 1 FROM issues WHERE id = ${natural}`;
+
+      const id =
+        taken.length === 0
+          ? natural
+          : Fingerprint.issueId(
+              `${fingerprint}|${yield* Clock.currentTimeMillis}`,
+            );
+
+      const started = Option.map(
+        yield* latestEvent({ id: source.id, fingerprint }),
+        ({ data }) => Issue.fromEvent(data),
+      );
+
+      yield* sql`
+        INSERT INTO issues ${sql.insert({
+          id,
+          fingerprint,
+          kind: Option.match(started, {
+            onNone: () => source.kind,
+            onSome: (issue) => issue.kind,
+          }),
+          title: Option.match(started, {
+            onNone: () => source.title,
+            onSome: (issue) => issue.title,
+          }),
+          first_seen: source.first_seen,
+          last_seen: source.last_seen,
+          count: 0,
+          status: state.status,
+          resolved_at: state.resolved_at,
+          regressed_at: state.regressed_at,
+        })}
+      `;
+      yield* sql`DELETE FROM issue_redirects WHERE id = ${id}`;
+
+      return id;
+    });
+
+    /**
+     * Give an issue the kind and title of its cause again, from the latest
+     * event of each fingerprint it still has.
+     */
+    const retitle = Effect.fnUntraced(function* (id: string) {
+      const owned = yield* sql<{ fingerprint: string; events: number }>`
+        WITH counted AS (${countedByFingerprint(id)})
+        SELECT fingerprint, (
+          SELECT coalesce(SUM(count), 0) FROM counted
+          WHERE counted.fingerprint = issue_fingerprints.fingerprint
+        ) AS events
+        FROM issue_fingerprints WHERE issue_id = ${id}
+      `;
+
+      // With none of its own left, only what rules brought in can name it
+      const fingerprints = owned.some((owner) => owner.events > 0)
+        ? owned
+        : yield* sql<{ fingerprint: string; events: number }>`
+            SELECT fingerprint, COUNT(*) AS events FROM events
+            WHERE issue_id = ${id} GROUP BY fingerprint
+          `;
+
+      const found = yield* Effect.forEach(fingerprints, (owner) =>
+        Effect.map(
+          latestEvent({ id, fingerprint: owner.fingerprint }),
+          Option.map(({ data }) => ({
+            issue: Issue.fromEvent(data),
+            events: owner.events,
+          })),
+        ),
+      );
+
+      const [cause] = found
+        .flatMap((latest) => (Option.isSome(latest) ? [latest.value] : []))
+        .sort(
+          (a, b) =>
+            causeOrder.indexOf(a.issue.kind) -
+              causeOrder.indexOf(b.issue.kind) || b.events - a.events,
+        );
+
+      if (cause !== undefined) {
+        yield* sql`
+          UPDATE issues SET
+            fingerprint = ${cause.issue.fingerprint},
+            kind = ${cause.issue.kind},
+            title = ${cause.issue.title}
+          WHERE id = ${id}
+        `;
+      }
+    });
+
+    /**
      * Send the events a rule joined to an issue, with this fingerprint, back
-     * to the fingerprint's own issue, and keep the rule from joining them to
-     * it again. Returns that issue's ID, or none when no rule joined any.
+     * to the fingerprint's own issue, starting it again if it was deleted, and
+     * keep the rule from joining them to it again. Returns that issue's ID, or
+     * none when no rule joined any.
      */
     const unjoin = Effect.fnUntraced(function* (
       source: typeof IssueRow.Type,
@@ -3717,37 +3917,62 @@ export class Store extends Context.Service<
         SELECT issue_id FROM issue_fingerprints WHERE fingerprint = ${fingerprint}
       `;
 
-      if (owner === undefined || owner.issue_id === source.id) {
+      if (owner?.issue_id === source.id) {
         return Option.none<string>();
       }
 
-      const moved = yield* sql`
-        UPDATE events SET issue_id = ${owner.issue_id}, rule = NULL
+      const ruled = yield* sql`
+        SELECT 1 FROM events
+        WHERE issue_id = ${source.id} AND fingerprint = ${fingerprint}
+          AND rule IS NOT NULL
+        UNION ALL
+        SELECT 1 FROM event_tallies
+        WHERE issue_id = ${source.id} AND fingerprint = ${fingerprint}
+          AND rule != ''
+        LIMIT 1
+      `;
+
+      if (ruled.length === 0) {
+        return Option.none<string>();
+      }
+
+      const id =
+        owner?.issue_id ??
+        (yield* startIssue(source, fingerprint, {
+          status: "open",
+          resolved_at: null,
+          regressed_at: null,
+        }));
+
+      if (owner === undefined) {
+        yield* sql`
+          INSERT INTO issue_fingerprints ${sql.insert({
+            fingerprint,
+            issue_id: id,
+          })}
+        `;
+      }
+
+      yield* sql`
+        UPDATE events SET issue_id = ${id}, rule = NULL
         WHERE issue_id = ${source.id}
           AND fingerprint = ${fingerprint}
           AND rule IS NOT NULL
-        RETURNING id
       `;
-
-      const tallied = yield* moveTallies({
+      yield* moveTallies({
         from: source.id,
-        to: owner.issue_id,
+        to: id,
         fingerprint,
         ruledOnly: true,
         clearRule: true,
       });
-
-      if (moved.length === 0 && tallied === 0) {
-        return Option.none<string>();
-      }
-
       yield* sql`
         INSERT OR IGNORE INTO rule_splits ${sql.insert({
           fingerprint,
           issue_id: source.id,
         })}
       `;
-      yield* recountIssue(owner.issue_id);
+      yield* recountIssue(id);
       yield* recountIssue(source.id);
 
       const now = yield* Clock.currentTimeMillis;
@@ -3757,17 +3982,17 @@ export class Store extends Context.Service<
         createdAt: now,
         by,
         status: null,
-        text: `Unmerged ${owner.issue_id}`,
+        text: `Unmerged ${id}`,
       });
       yield* insertNote({
-        issueId: owner.issue_id,
+        issueId: id,
         createdAt: now,
         by,
         status: null,
         text: `Unmerged from ${source.id}`,
       });
 
-      return Option.some(owner.issue_id);
+      return Option.some(id);
     });
 
     const unmerge = Effect.fn("Store.unmerge")(
@@ -3807,19 +4032,6 @@ export class Store extends Context.Service<
         }
 
         const now = yield* Clock.currentTimeMillis;
-        const natural = Fingerprint.issueId(fingerprint);
-
-        const taken = yield* sql`SELECT 1 FROM issues WHERE id = ${natural}`;
-
-        const id =
-          taken.length === 0
-            ? natural
-            : Fingerprint.issueId(`${fingerprint}|${now}`);
-
-        const started = Option.map(
-          yield* latestEvent({ id: source.id, fingerprint }),
-          ({ data }) => Issue.fromEvent(data),
-        );
 
         const status = yield* sql<{
           status: string;
@@ -3827,26 +4039,12 @@ export class Store extends Context.Service<
           regressed_at: number | null;
         }>`SELECT status, resolved_at, regressed_at FROM issues WHERE id = ${source.id}`;
 
-        yield* sql`
-          INSERT INTO issues ${sql.insert({
-            id,
-            fingerprint,
-            kind: Option.match(started, {
-              onNone: () => source.kind,
-              onSome: (issue) => issue.kind,
-            }),
-            title: Option.match(started, {
-              onNone: () => source.title,
-              onSome: (issue) => issue.title,
-            }),
-            first_seen: source.first_seen,
-            last_seen: source.last_seen,
-            count: 0,
-            status: status[0]?.status ?? "open",
-            resolved_at: status[0]?.resolved_at ?? null,
-            regressed_at: status[0]?.regressed_at ?? null,
-          })}
-        `;
+        const id = yield* startIssue(source, fingerprint, {
+          status: status[0]?.status ?? "open",
+          resolved_at: status[0]?.resolved_at ?? null,
+          regressed_at: status[0]?.regressed_at ?? null,
+        });
+
         yield* sql`
           UPDATE events SET issue_id = ${id}, rule = NULL
           WHERE issue_id = ${source.id} AND fingerprint = ${fingerprint}
@@ -3861,40 +4059,9 @@ export class Store extends Context.Service<
           UPDATE issue_fingerprints SET issue_id = ${id}, rule = NULL
           WHERE fingerprint = ${fingerprint}
         `;
-        yield* sql`DELETE FROM issue_redirects WHERE id = ${id}`;
         yield* recountIssue(id);
         yield* recountIssue(source.id);
-
-        // The issue left behind takes the kind and title of its cause again.
-        const remaining = yield* Effect.forEach(
-          owned.filter((owner) => owner.fingerprint !== fingerprint),
-          (owner) =>
-            Effect.map(
-              latestEvent({ id: source.id, fingerprint: owner.fingerprint }),
-              Option.map(({ data }) => ({
-                issue: Issue.fromEvent(data),
-                events: owner.events,
-              })),
-            ),
-        );
-
-        const [cause] = remaining
-          .flatMap((found) => (Option.isSome(found) ? [found.value] : []))
-          .sort(
-            (a, b) =>
-              causeOrder.indexOf(a.issue.kind) -
-                causeOrder.indexOf(b.issue.kind) || b.events - a.events,
-          );
-
-        if (cause !== undefined) {
-          yield* sql`
-            UPDATE issues SET
-              fingerprint = ${cause.issue.fingerprint},
-              kind = ${cause.issue.kind},
-              title = ${cause.issue.title}
-            WHERE id = ${source.id}
-          `;
-        }
+        yield* retitle(source.id);
 
         yield* insertNote({
           issueId: source.id,
@@ -3915,6 +4082,291 @@ export class Store extends Context.Service<
       },
       Effect.provideService(SqlClient.SqlClient, sql),
       sql.withTransaction,
+      Effect.catchTag("SqlError", toStoreError),
+      Effect.catchTag("SchemaError", (cause) =>
+        Effect.fail(new StoreError({ cause })),
+      ),
+    );
+
+    /**
+     * The event count of the issue a delete is of. Never the one a merged ID
+     * leads to: every other action can be undone, and this one can't.
+     */
+    const deletable = Effect.fnUntraced(function* (issueId: string) {
+      const [redirect] = yield* sql<{ issue_id: string }>`
+        SELECT issue_id FROM issue_redirects WHERE id = ${issueId}
+      `;
+
+      if (redirect !== undefined) {
+        return yield* new IssueRedirected({
+          issueId,
+          targetId: redirect.issue_id,
+        });
+      }
+
+      const [issue] = yield* sql<{ count: number }>`
+        SELECT count FROM issues WHERE id = ${issueId} AND count > 0
+      `;
+
+      if (issue === undefined) {
+        return yield* new IssueNotFound({ issueId });
+      }
+
+      return issue.count;
+    });
+
+    /** Delete an issue's rows. Returns the fingerprints it owned. */
+    const deleteRows = Effect.fnUntraced(function* (id: string) {
+      // Foreign keys are off, so nothing goes by itself
+      const owned = yield* sql<{ fingerprint: string }>`
+        DELETE FROM issue_fingerprints WHERE issue_id = ${id}
+        RETURNING fingerprint
+      `;
+
+      yield* sql`DELETE FROM events WHERE issue_id = ${id}`;
+      yield* sql`DELETE FROM event_tallies WHERE issue_id = ${id}`;
+      yield* sql`DELETE FROM issue_redirects WHERE issue_id = ${id}`;
+      yield* sql`DELETE FROM rule_splits WHERE issue_id = ${id}`;
+      yield* sql`DELETE FROM decisions WHERE issue_id = ${id}`;
+      yield* sql`DELETE FROM suggestions WHERE issue_id = ${id}`;
+      yield* sql`DELETE FROM labels WHERE issue_id = ${id}`;
+      yield* sql`DELETE FROM notes WHERE issue_id = ${id}`;
+      yield* sql`DELETE FROM issues WHERE id = ${id}`;
+
+      return owned.map((row) => row.fingerprint);
+    });
+
+    /**
+     * Delete the hidden issues of these fingerprints that have nothing left
+     * anywhere: a rule had joined all their events elsewhere, and their titles
+     * still came from those. Returns the fingerprints they owned.
+     */
+    const deleteEmptied = Effect.fnUntraced(function* (
+      fingerprints: ReadonlyArray<string>,
+    ) {
+      const owned: Array<string> = [];
+
+      for (const chunk of chunks(fingerprints)) {
+        const emptied = yield* sql<{ id: string }>`
+          SELECT DISTINCT issues.id FROM issue_fingerprints
+          JOIN issues ON issues.id = issue_fingerprints.issue_id
+          WHERE ${sql.in("issue_fingerprints.fingerprint", chunk)}
+            AND issues.count = 0
+            AND NOT EXISTS (
+              SELECT 1 FROM issue_fingerprints AS own
+              WHERE own.issue_id = issues.id AND (
+                own.fingerprint IN (SELECT fingerprint FROM events)
+                OR own.fingerprint IN (SELECT fingerprint FROM event_tallies)
+              )
+            )
+        `;
+
+        for (const { id } of emptied) {
+          owned.push(...(yield* deleteRows(id)));
+        }
+      }
+
+      return owned;
+    });
+
+    /**
+     * Delete the warnings of these fingerprints' programs, unless an issue
+     * still has one of the programs they're counted under.
+     */
+    const deleteWarnings = Effect.fnUntraced(function* (
+      fingerprints: ReadonlyArray<string>,
+    ) {
+      const gone = programsOf(fingerprints);
+
+      if (gone.length === 0) {
+        return;
+      }
+
+      const remaining = yield* sql<{ fingerprint: string }>`
+        SELECT issue_fingerprints.fingerprint FROM issue_fingerprints
+        JOIN issues ON issues.id = issue_fingerprints.issue_id
+        WHERE issues.count > 0
+      `;
+
+      const kept = programsOf(remaining.map((row) => row.fingerprint));
+      const orphaned = sql`${ofPrograms(gone)} AND NOT ${ofPrograms(kept)}`;
+
+      yield* sql`
+        DELETE FROM warning_uploads
+        WHERE warning_id IN (SELECT id FROM warnings WHERE ${orphaned})
+      `;
+      yield* sql`DELETE FROM warnings WHERE ${orphaned}`;
+    });
+
+    /**
+     * Delete an issue with everything only it had. `lost` are the fingerprints
+     * of any of its events already deleted.
+     */
+    const removeIssue = Effect.fnUntraced(function* (
+      id: string,
+      lost: ReadonlyArray<string> = [],
+    ) {
+      const rows = yield* sql<{ fingerprint: string }>`
+        SELECT fingerprint FROM events WHERE issue_id = ${id}
+        UNION
+        SELECT fingerprint FROM event_tallies WHERE issue_id = ${id}
+      `;
+
+      const held = [...lost, ...rows.map((row) => row.fingerprint)];
+      const owned = yield* deleteRows(id);
+      const emptied = yield* deleteEmptied(held);
+
+      yield* deleteWarnings([...held, ...owned, ...emptied]);
+    });
+
+    /**
+     * Settle an issue after some of its events were deleted, from the
+     * fingerprints they had, and delete it when none are left. Returns whether
+     * it was.
+     */
+    const settleIssue = Effect.fnUntraced(function* (
+      id: string,
+      lost: ReadonlyArray<string>,
+    ) {
+      yield* recountIssue(id);
+
+      const [issue] = yield* sql<{ count: number }>`
+        SELECT count FROM issues WHERE id = ${id}
+      `;
+
+      if (issue?.count === 0) {
+        yield* removeIssue(id, lost);
+
+        return true;
+      }
+
+      // Free each fingerprint that lost its last event here
+      for (const fingerprint of lost) {
+        const freed = yield* sql`
+          DELETE FROM issue_fingerprints
+          WHERE fingerprint = ${fingerprint} AND issue_id = ${id}
+            AND NOT EXISTS (
+              SELECT 1 FROM events
+              WHERE issue_id = ${id} AND fingerprint = ${fingerprint}
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM event_tallies
+              WHERE issue_id = ${id} AND fingerprint = ${fingerprint}
+            )
+          RETURNING 1
+        `;
+
+        if (freed.length > 0) {
+          yield* sql`
+            DELETE FROM issue_redirects
+            WHERE id = ${Fingerprint.issueId(fingerprint)} AND issue_id = ${id}
+          `;
+        }
+      }
+
+      yield* retitle(id);
+      yield* deleteWarnings([...lost, ...(yield* deleteEmptied(lost))]);
+
+      return false;
+    });
+
+    /**
+     * Delete the suggested fixes an issue has that were based on any of the
+     * events `where` picks, since their text can quote them. Run it first.
+     */
+    const deleteSuggestionsOn = (id: string, where: Statement.Fragment) => sql`
+      DELETE FROM suggestions WHERE issue_id = ${id} AND EXISTS (
+        SELECT 1 FROM json_each(suggestions.evidence) AS used
+        JOIN events
+          ON events.host = json_extract(used.value, '$.host')
+          AND events.id = json_extract(used.value, '$.id')
+        WHERE ${where}
+      )
+    `;
+
+    const deleteIssue = Effect.fn("Store.deleteIssue")(
+      function* (issueId: string) {
+        const count = yield* deletable(issueId);
+
+        yield* removeIssue(issueId);
+
+        return count;
+      },
+      Effect.provideService(SqlClient.SqlClient, sql),
+      sql.withTransaction,
+      Effect.tap(() => clearDeleted),
+      Effect.catchTag("SqlError", toStoreError),
+    );
+
+    const deleteEvent = Effect.fn("Store.deleteEvent")(
+      function* (issueId: string, host: string, eventId: string) {
+        yield* deletable(issueId);
+
+        const event = sql`events.issue_id = ${issueId} AND events.host = ${host} AND events.id = ${eventId}`;
+
+        yield* deleteSuggestionsOn(issueId, event);
+
+        const [deleted] = yield* sql<{ fingerprint: string }>`
+          DELETE FROM events WHERE ${event} RETURNING fingerprint
+        `;
+
+        if (deleted === undefined) {
+          return yield* new EventNotFound({ issueId, host, eventId });
+        }
+
+        return {
+          deleted: 1,
+          issueDeleted: yield* settleIssue(issueId, [deleted.fingerprint]),
+        };
+      },
+      Effect.provideService(SqlClient.SqlClient, sql),
+      sql.withTransaction,
+      Effect.tap(() => clearDeleted),
+      Effect.catchTag("SqlError", toStoreError),
+      Effect.catchTag("SchemaError", (cause) =>
+        Effect.fail(new StoreError({ cause })),
+      ),
+    );
+
+    const deleteHostEvents = Effect.fn("Store.deleteHostEvents")(
+      function* (issueId: string, host: string) {
+        yield* deletable(issueId);
+
+        const events = sql`events.issue_id = ${issueId} AND events.host = ${host}`;
+
+        yield* deleteSuggestionsOn(issueId, events);
+
+        const stored = yield* sql<{ fingerprint: string }>`
+          DELETE FROM events WHERE ${events} RETURNING fingerprint
+        `;
+
+        const expired = yield* sql<{ fingerprint: string; count: number }>`
+          DELETE FROM event_tallies
+          WHERE issue_id = ${issueId} AND host = ${host}
+          RETURNING fingerprint, count
+        `;
+
+        const deleted = expired.reduce(
+          (sum, tally) => sum + tally.count,
+          stored.length,
+        );
+
+        if (deleted === 0) {
+          return yield* new HostEventsNotFound({ issueId, host });
+        }
+
+        return {
+          deleted,
+          issueDeleted: yield* settleIssue(issueId, [
+            ...new Set(
+              [...stored, ...expired].map(({ fingerprint }) => fingerprint),
+            ),
+          ]),
+        };
+      },
+      Effect.provideService(SqlClient.SqlClient, sql),
+      sql.withTransaction,
+      Effect.tap(() => clearDeleted),
       Effect.catchTag("SqlError", toStoreError),
       Effect.catchTag("SchemaError", (cause) =>
         Effect.fail(new StoreError({ cause })),
@@ -3990,15 +4442,11 @@ export class Store extends Context.Service<
     const saveSuggestion = Effect.fn("Store.saveSuggestion")(
       function* (suggestion: StoredSuggestion, by: string) {
         yield* sql`
-          INSERT INTO suggestions ${sql.insert({
-            issue_id: suggestion.issueId,
-            model: suggestion.model,
-            suggested_at: yield* Clock.currentTimeMillis,
-            suggested_by: by,
-            issue_count: suggestion.issueCount,
-            text: suggestion.text,
-            evidence: suggestion.evidence,
-          })}
+          INSERT INTO suggestions (issue_id, model, suggested_at, suggested_by,
+            issue_count, text, evidence)
+          SELECT id, ${suggestion.model}, ${yield* Clock.currentTimeMillis}, ${by},
+            ${suggestion.issueCount}, ${suggestion.text}, ${suggestion.evidence}
+          FROM issues WHERE id = ${suggestion.issueId}
           ON CONFLICT (issue_id, model) DO UPDATE SET
             suggested_at = excluded.suggested_at,
             suggested_by = excluded.suggested_by,
@@ -4052,6 +4500,9 @@ export class Store extends Context.Service<
       addNote,
       merge,
       unmerge,
+      deleteIssue,
+      deleteEvent,
+      deleteHostEvents,
       labelledDecisions,
       unsuggested,
       suggestedSince,

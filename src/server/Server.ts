@@ -20,7 +20,14 @@ import { McpServer } from "effect/ai";
 import packageJson from "../../package.json" with { type: "json" };
 import { CollectionStatus } from "../homeassistant/Status.js";
 import { isKind } from "../redact.js";
-import { IssueTools, IssueToolsLayer, mcpOptions } from "../mcp/IssueTools.js";
+import {
+  AllIssueTools,
+  AllIssueToolsLayer,
+  allMcpOptions,
+  IssueTools,
+  IssueToolsLayer,
+  mcpOptions,
+} from "../mcp/IssueTools.js";
 import { Store } from "../store/Store.js";
 import { agreement } from "../triage/Triager.js";
 import { Work } from "../triage/Work.js";
@@ -299,6 +306,57 @@ const IssuesHandlers = HttpApiBuilder.group(
 
         return { id };
       }),
+      remove: Effect.fn(function* ({ params }) {
+        const events = yield* store.deleteIssue(params.id).pipe(
+          Effect.catchTags({
+            IssueNotFound: () =>
+              Effect.fail(new Api.IssueNotFound({ id: params.id })),
+            IssueRedirected: (error) =>
+              Effect.fail(
+                new Api.IssueRedirected({
+                  id: params.id,
+                  targetId: error.targetId,
+                }),
+              ),
+            StoreError: Effect.die,
+          }),
+        );
+
+        return { id: params.id, events };
+      }),
+      removeEvent: ({ params }) =>
+        store.deleteEvent(params.id, params.host, params.eventId).pipe(
+          Effect.catchTags({
+            IssueNotFound: () =>
+              Effect.fail(new Api.IssueNotFound({ id: params.id })),
+            IssueRedirected: (error) =>
+              Effect.fail(
+                new Api.IssueRedirected({
+                  id: params.id,
+                  targetId: error.targetId,
+                }),
+              ),
+            EventNotFound: () => Effect.fail(new Api.EventNotFound(params)),
+            StoreError: Effect.die,
+          }),
+        ),
+      removeHostEvents: ({ params }) =>
+        store.deleteHostEvents(params.id, params.host).pipe(
+          Effect.catchTags({
+            IssueNotFound: () =>
+              Effect.fail(new Api.IssueNotFound({ id: params.id })),
+            IssueRedirected: (error) =>
+              Effect.fail(
+                new Api.IssueRedirected({
+                  id: params.id,
+                  targetId: error.targetId,
+                }),
+              ),
+            HostEventsNotFound: () =>
+              Effect.fail(new Api.HostEventsNotFound(params)),
+            StoreError: Effect.die,
+          }),
+        ),
     });
   }),
 );
@@ -572,11 +630,26 @@ const IngressAdminAuthorizationLayer = Layer.succeed(
 
 const mcpPath = "/mcp";
 
-/** The MCP server at `/mcp`, reading this server's issues. */
-const mcpRoutes = McpServer.toolkit(IssueTools).pipe(
-  Layer.provide(IssueToolsLayer),
-  Layer.provide(IssueAdmin.layerLocal({ by: "mcp" })),
-  Layer.provide(McpServer.layerHttp({ ...mcpOptions, path: mcpPath })),
+/** An MCP server at `/mcp`, reading this server's issues. */
+const mcpServer = <A, E, R>(
+  tools: Layer.Layer<A, E, R>,
+  options: typeof mcpOptions | typeof allMcpOptions,
+) =>
+  tools.pipe(
+    Layer.provide(IssueAdmin.layerLocal({ by: "mcp" })),
+    Layer.provide(McpServer.layerHttp({ ...options, path: mcpPath })),
+  );
+
+/** With the delete tools, for the port that takes an admin token. */
+const mcpRoutes = mcpServer(
+  McpServer.toolkit(AllIssueTools).pipe(Layer.provide(AllIssueToolsLayer)),
+  allMcpOptions,
+);
+
+/** Without them for Assist on the ingress port, which nothing makes ask. */
+const ingressMcpRoutes = mcpServer(
+  McpServer.toolkit(IssueTools).pipe(Layer.provide(IssueToolsLayer)),
+  mcpOptions,
 );
 
 /** Refuses MCP requests without an admin token. */
@@ -849,7 +922,7 @@ export const layer = (options: ServeOptions) =>
               apiRoutes(IngressAdminAuthorizationLayer, {
                 resolveTokens: true,
               }),
-              mcpRoutes,
+              ingressMcpRoutes,
               web({ ingress: true, hideSidebar: options.hideSidebar }),
             ),
             {

@@ -14,7 +14,7 @@ import {
   Stream,
 } from "effect";
 import { Tool } from "effect/ai";
-import { IssueTools } from "./IssueTools.js";
+import { AllIssueTools } from "./IssueTools.js";
 
 /** Why a Code Mode call failed; its message is the tool's failure. */
 export class AgentError extends Schema.TaggedError<AgentError>()("AgentError", {
@@ -24,7 +24,7 @@ export class AgentError extends Schema.TaggedError<AgentError>()("AgentError", {
 const timeout = Duration.minutes(2);
 
 /** The tool names `agent call` takes. */
-export const toolNames = Record.keys(IssueTools.tools);
+export const toolNames = Record.keys(AllIssueTools.tools);
 
 export type ToolName = (typeof toolNames)[number];
 
@@ -37,7 +37,11 @@ const resources: Partial<Record<ToolName, string>> = {
 };
 
 // Asked about on every call: a wrong one is hard to undo.
-const alwaysAsk: ReadonlySet<ToolName> = new Set(["merge_issues"]);
+const alwaysAsk: ReadonlySet<ToolName> = new Set([
+  "merge_issues",
+  "delete_issue",
+  "delete_issue_events",
+]);
 
 const pinned: ReadonlySet<ToolName> = new Set(["list_issues", "get_issue"]);
 
@@ -79,7 +83,7 @@ const jsonSchema = (schema: Schema.Top) => {
 export const manifest = (available: boolean): typeof Manifest.Type => ({
   available,
   tools: toolNames.map((name) => {
-    const tool = IssueTools.tools[name];
+    const tool = AllIssueTools.tools[name];
     const resource = resources[name];
 
     return {
@@ -101,7 +105,7 @@ export const manifest = (available: boolean): typeof Manifest.Type => ({
 const readInput = (name: ToolName, text: string) =>
   Schema.decodeUnknownEffect(
     Schema.fromJsonString(
-      Schema.toEncoded(IssueTools.tools[name].parametersSchema),
+      Schema.toEncoded(AllIssueTools.tools[name].parametersSchema),
     ),
   )(text.trim() === "" ? "{}" : text, { onExcessProperty: "error" }).pipe(
     Effect.mapError(
@@ -115,7 +119,7 @@ const readInput = (name: ToolName, text: string) =>
  */
 export const call = Effect.fn("agentCall")(
   function* (name: ToolName, text: string) {
-    const toolkit = yield* IssueTools;
+    const toolkit = yield* AllIssueTools;
     const input = yield* readInput(name, text);
 
     const results = yield* toolkit.handle(name, input);

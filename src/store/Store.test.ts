@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { BunServices } from "@effect/platform-bun";
 import { SqliteClient } from "@effect/sql-sqlite-bun";
@@ -6,6 +7,7 @@ import { ConfigProvider, Effect, FileSystem, Layer, Option } from "effect";
 import {
   FingerprintNotFound,
   IssueNotFound,
+  IssueRedirected,
   type ListOptions,
   mergeBursts,
   NothingToMerge,
@@ -1252,5 +1254,361 @@ describe("Store", () => {
         },
       ]),
     );
+  });
+});
+
+const now = Date.now();
+
+const error = (
+  id: string,
+  program: string,
+  options: {
+    readonly host?: string;
+    readonly message?: string;
+    readonly timestamp?: number;
+  } = {},
+) =>
+  Event.Event.cases.LogError.make({
+    id,
+    host: options.host ?? "omarchy",
+    source: "journal",
+    timestamp: options.timestamp ?? now,
+    severity: "err",
+    identifier: program,
+    message: options.message ?? `${program} broke`,
+  });
+
+const crash = (unit: string) =>
+  Event.Event.cases.Crash.make({
+    id: "crash",
+    host: "omarchy",
+    source: "journal",
+    timestamp: now,
+    severity: "crit",
+    unit,
+    message: "app crashed",
+    executable: "/usr/bin/app",
+    signal: "SIGSEGV",
+    frames: [{ function: "main", module: "app" }],
+  });
+
+const failure = (unit: string, id: string, timestamp: number) =>
+  Event.Event.cases.UnitFailure.make({
+    id,
+    host: "omarchy",
+    source: "journal",
+    timestamp,
+    severity: "err",
+    unit,
+    result: "core-dump",
+    message: `${unit} failed`,
+  });
+
+const warned = (identifier: string, unit?: string) => ({
+  host: "omarchy",
+  bootId: "boot",
+  identifier,
+  ...(unit !== undefined && { unit }),
+  template: `${identifier} is slow`,
+  example: `${identifier} is slow`,
+  count: 1,
+  firstSeen: now,
+  lastSeen: now,
+});
+
+const issueOf = (event: Event.Event) => Issue.fromEvent(event).id;
+
+const decision = (issueId: string) => ({
+  issueId,
+  model: "decider",
+  issueCount: 1,
+  worth: 0.9,
+  severity: 0.5,
+  cause: "bug",
+  answers: "{}",
+});
+
+const suggestion = (
+  issueId: string,
+  model: string,
+  events: ReadonlyArray<Event.Event>,
+) => ({
+  issueId,
+  model,
+  issueCount: 1,
+  text: "Turn it off and on",
+  evidence: JSON.stringify(events.map(({ host, id }) => ({ host, id }))),
+});
+
+/** A store in a file of its own, to read what's really in it. */
+const withFile = <A, E>(
+  use: (filename: string) => Effect.Effect<A, E, Store | FileSystem.FileSystem>,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const filename = `${yield* fs.makeTempDirectoryScoped()}/server.db`;
+
+    return yield* use(filename).pipe(Effect.provide(Store.layerFile(filename)));
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer), Effect.runPromise);
+
+describe("Store deletes", () => {
+  test("removes every row a merged issue owns, and only its warnings", async () => {
+    const first = error("a", "alpha", { timestamp: now - 1000 });
+    const second = error("b", "beta");
+    const other = error("c", "gamma");
+
+    const result = await withFile((filename) =>
+      Effect.gen(function* () {
+        const store = yield* Store;
+
+        yield* store.add([first, second, other]);
+        yield* store.addWarnings([
+          warned("alpha"),
+          warned("beta"),
+          warned("alpha", "gamma"),
+          warned("gamma"),
+        ]);
+
+        const { id } = yield* store.merge(
+          [issueOf(first), issueOf(second)],
+          "test",
+        );
+
+        yield* store.addNote(id, "A note", "test");
+        yield* store.label(id, true);
+        yield* store.saveDecision(decision(id), "test");
+        yield* store.saveSuggestion(suggestion(id, "model", [first]), "test");
+
+        const { versions } = yield* store.pendingWarnings("http://server", 10);
+
+        yield* store.warningsUploaded("http://server", versions);
+
+        const events = yield* store.deleteIssue(id);
+        const db = new Database(filename, { readonly: true });
+
+        const left = [
+          "events",
+          "event_tallies",
+          "issue_fingerprints",
+          "issue_redirects",
+          "rule_splits",
+          "decisions",
+          "suggestions",
+          "labels",
+          "notes",
+        ].filter(
+          (table) =>
+            db.query(`SELECT 1 FROM ${table} WHERE issue_id = ?`).all(id)
+              .length > 0,
+        );
+
+        const warnings = db
+          .query("SELECT identifier, unit FROM warnings ORDER BY identifier")
+          .all();
+
+        const uploads = db.query("SELECT * FROM warning_uploads").all().length;
+
+        db.close();
+
+        return {
+          events,
+          left,
+          warnings,
+          uploads,
+          issue: yield* store.review(id, 1),
+          other: yield* store.review(issueOf(other), 1),
+        };
+      }),
+    );
+
+    expect(result.events).toBe(2);
+    expect(result.left).toEqual([]);
+    expect(result.warnings).toEqual([
+      { identifier: "alpha", unit: "gamma" },
+      { identifier: "gamma", unit: "" },
+    ]);
+    expect(result.uploads).toBe(2);
+    expect(Option.isNone(result.issue)).toBe(true);
+    expect(Option.isSome(result.other)).toBe(true);
+  });
+
+  test("starts a new issue with nothing carried over, whatever answers late", async () => {
+    const event = error("a", "alpha");
+    const id = issueOf(event);
+
+    const review = await Effect.gen(function* () {
+      const store = yield* Store;
+
+      yield* store.add([event]);
+      yield* store.label(id, true);
+      yield* store.setStatus(id, "muted", { by: "test" });
+      yield* store.deleteIssue(id);
+
+      yield* store.saveDecision(decision(id), "test");
+      yield* store.saveSuggestion(suggestion(id, "model", [event]), "test");
+      yield* store.add([error("b", "alpha")]);
+
+      return Option.getOrThrow(yield* store.review(id, 5));
+    }).pipe(Effect.provide(Store.layerFile(":memory:")), Effect.runPromise);
+
+    expect(review.issue.state).toBe("new");
+    expect(review.issue.count).toBe(1);
+    expect(review.notes).toEqual([]);
+    expect(review.decisions).toEqual([]);
+    expect(review.suggestions).toEqual([]);
+    expect(review.label).toBeUndefined();
+  });
+
+  test("works an issue out again from the events that are left", async () => {
+    const day = 24 * 60 * 60 * 1000;
+
+    // Seen first, so the merged issue keeps its ID
+    const lap = (n: number) =>
+      error(`laptop-${n}`, "beta", {
+        host: "laptop",
+        timestamp: now - 20 * day + n,
+      });
+
+    const desk = (n: number) =>
+      error(`desktop-${n}`, "alpha", { timestamp: now - 10 * day + n });
+
+    const [beta, later] = [lap(0), lap(1)];
+    const [alpha, latest] = [desk(0), desk(7)];
+
+    const result = await Effect.gen(function* () {
+      const store = yield* Store;
+
+      yield* store.add([
+        beta,
+        later,
+        ...Array.from({ length: 8 }, (_, n) => desk(n)),
+      ]);
+
+      const { id } = yield* store.merge(
+        [issueOf(alpha), issueOf(beta)],
+        "test",
+      );
+
+      const expired = yield* store.expire(now);
+
+      yield* store.saveSuggestion(suggestion(id, "quotes", [latest]), "test");
+      yield* store.saveSuggestion(suggestion(id, "other", [beta]), "test");
+
+      const one = yield* store.deleteEvent(id, "omarchy", "desktop-7");
+      const afterOne = Option.getOrThrow(yield* store.review(id, 20));
+      const host = yield* store.deleteHostEvents(id, "omarchy");
+      const afterHost = Option.getOrThrow(yield* store.review(id, 20));
+      const dropped = yield* store.review(issueOf(alpha), 1);
+      const next = yield* store.deleteEvent(id, "laptop", "laptop-0");
+      const last = yield* store.deleteEvent(id, "laptop", "laptop-1");
+
+      return {
+        id,
+        expired,
+        one,
+        afterOne,
+        host,
+        afterHost,
+        dropped,
+        next,
+        last,
+        gone: yield* store.review(id, 1),
+      };
+    }).pipe(Effect.provide(Store.layerFile(":memory:")), Effect.runPromise);
+
+    expect(result.id).toBe(issueOf(beta));
+    expect(result.expired).toBe(3);
+    expect(result.one).toEqual({ deleted: 1, issueDeleted: false });
+    expect(result.afterOne.issue.count).toBe(9);
+    expect(result.afterOne.issue.title).toContain("alpha");
+    expect(result.afterOne.suggestions.map(({ model }) => model)).toEqual([
+      "other",
+    ]);
+    // Four still stored, and the three that expired
+    expect(result.host).toEqual({ deleted: 7, issueDeleted: false });
+    expect(result.afterHost.issue.count).toBe(2);
+    expect(result.afterHost.issue.title).toContain("beta");
+    expect(result.afterHost.issue.lastSeen).toBe(later.timestamp);
+    expect(result.afterHost.fingerprints).toHaveLength(1);
+    expect(Option.isNone(result.dropped)).toBe(true);
+    expect(result.next).toEqual({ deleted: 1, issueDeleted: false });
+    expect(result.last).toEqual({ deleted: 1, issueDeleted: true });
+    expect(Option.isNone(result.gone)).toBe(true);
+  });
+
+  test("leaves deleted text in neither the database nor its log", async () => {
+    const secret = "kingfisher-under-the-bridge";
+    const unit = `${secret}.service`;
+    // The unit failure's own issue is hidden once a rule joins it to the crash,
+    // and it's titled after the unit too
+    const event = crash(unit);
+
+    const found = await withFile((filename) =>
+      Effect.gen(function* () {
+        const store = yield* Store;
+        const fs = yield* FileSystem.FileSystem;
+
+        const holds = Effect.forEach([filename, `${filename}-wal`], (path) =>
+          Effect.map(fs.readFile(path), (bytes) =>
+            Buffer.from(bytes).includes(secret),
+          ),
+        );
+
+        yield* store.add([failure(unit, "joined", now + 1)]);
+        yield* store.add([event, error("b", "beta")]);
+        yield* store.addWarnings([warned("app", unit)]);
+
+        const before = yield* holds;
+
+        yield* store.deleteIssue(issueOf(event));
+
+        return { before, after: yield* holds };
+      }),
+    );
+
+    expect(found.before).toContain(true);
+    expect(found.after).toEqual([false, false]);
+  });
+
+  test("refuses a merged issue's old link, and unmerges from a deleted one", async () => {
+    const crashed = crash("app.service");
+    const joined = failure("app.service", "joined", now + 1);
+    const alone = failure("app.service", "alone", now - 60_000);
+
+    const merged = [
+      error("a", "alpha", { timestamp: now - 1000 }),
+      error("b", "beta"),
+    ] as const;
+
+    const result = await Effect.gen(function* () {
+      const store = yield* Store;
+
+      yield* store.add([...merged, alone]);
+      yield* store.add([crashed, joined]);
+      yield* store.merge(merged.map(issueOf), "test");
+
+      const refused = yield* Effect.flip(store.deleteIssue(issueOf(merged[1])));
+
+      // The failure's own issue goes, leaving the one the rule joined
+      yield* store.deleteIssue(issueOf(alone));
+
+      const back = yield* store.unmerge(
+        issueOf(crashed),
+        Issue.fromEvent(joined).fingerprint,
+        "test",
+      );
+
+      return {
+        refused,
+        back,
+        recreated: Option.getOrThrow(yield* store.review(back, 5)),
+      };
+    }).pipe(Effect.provide(Store.layerFile(":memory:")), Effect.runPromise);
+
+    expect(result.refused).toBeInstanceOf(IssueRedirected);
+    expect(result.refused).toMatchObject({ targetId: issueOf(merged[0]) });
+    expect(result.back).toBe(issueOf(joined));
+    expect(result.recreated.issue.kind).toBe("UnitFailure");
+    expect(result.recreated.issue.count).toBe(1);
   });
 });

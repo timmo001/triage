@@ -27,10 +27,10 @@ import { Journal } from "./journal/Journal.js";
 import { formatLine } from "./logger.js";
 import * as Agent from "./mcp/Agent.js";
 import {
+  AllIssueTools,
+  AllIssueToolsLayer,
+  allMcpOptions,
   issueId,
-  IssueTools,
-  IssueToolsLayer,
-  mcpOptions,
 } from "./mcp/IssueTools.js";
 import { layerOptions } from "./options.js";
 import { Redactor } from "./redact.js";
@@ -208,7 +208,7 @@ const noteLines = (notes: ReadonlyArray<Api.IssueNote>) =>
   );
 
 const eventLine = (event: Event.Event) =>
-  `${date(event.timestamp)}  ${event.host}  ${event.message.split("\n")[0] ?? ""}`;
+  `${date(event.timestamp)}  ${event.host}  ${event.id}  ${event.message.split("\n")[0] ?? ""}`;
 
 const issues = Command.make(
   "issues",
@@ -986,9 +986,9 @@ const mcp = Command.make(
     return yield* withIssueAdmin(
       input.server,
       Layer.launch(
-        McpServer.toolkit(IssueTools).pipe(
-          Layer.provide(IssueToolsLayer),
-          Layer.provide(McpServer.layerStdio(mcpOptions)),
+        McpServer.toolkit(AllIssueTools).pipe(
+          Layer.provide(AllIssueToolsLayer),
+          Layer.provide(McpServer.layerStdio(allMcpOptions)),
           Layer.provide(BunStdio.layer),
         ),
       ).pipe(
@@ -1052,7 +1052,7 @@ const agentCall = Command.make(
 
       const output = yield* withIssueAdmin(
         input.server,
-        Agent.call(input.tool, text).pipe(Effect.provide(IssueToolsLayer)),
+        Agent.call(input.tool, text).pipe(Effect.provide(AllIssueToolsLayer)),
       );
 
       yield* Console.log(output);
@@ -1752,6 +1752,107 @@ const backups = Command.make("backups").pipe(
   ]),
 );
 
+const eventCount = (count: number) =>
+  count === 1 ? "1 event" : `${count} events`;
+
+const deleteCommand = Command.make(
+  "delete",
+  {
+    issues: Argument.String("issue").pipe(
+      Argument.withDescription(
+        "The IDs of the issues, or links to their pages. The ID of one merged into another is refused",
+      ),
+      Argument.atLeast(1),
+      Argument.map((ids) => ids.map(issueId)),
+    ),
+    host: Flag.String("host").pipe(
+      Flag.withDescription(
+        "Delete only the issues' events from this host, the expired ones too",
+      ),
+      Flag.optional,
+    ),
+    event: Flag.String("event").pipe(
+      Flag.withDescription(
+        "Delete only the event with this ID, from triage events. Needs --host and one issue",
+      ),
+      Flag.optional,
+    ),
+    server: serverFlag(
+      "Delete from the server at this URL, or $TRIAGE_SERVER, as the admin in $TRIAGE_ADMIN_TOKEN, instead of the server database on this machine",
+    ),
+  },
+  Effect.fn(function* (input) {
+    if (Option.isSome(input.event)) {
+      if (Option.isNone(input.host)) {
+        return yield* new CliError.MissingOption({ option: "host" });
+      }
+
+      if (input.issues.length !== 1) {
+        return yield* new CliError.InvalidValue({
+          option: "event",
+          value: input.event.value,
+          expected: "only one issue with it",
+          kind: "flag",
+        });
+      }
+    }
+
+    const host = Option.getOrUndefined(input.host);
+    const eventId = Option.getOrUndefined(input.event);
+
+    yield* withIssueAdmin(
+      input.server,
+      Effect.gen(function* () {
+        const admin = yield* IssueAdmin;
+
+        for (const id of input.issues) {
+          if (host === undefined) {
+            const { events } = yield* admin.remove(id);
+
+            yield* Console.log(`Deleted ${id} and its ${eventCount(events)}`);
+            continue;
+          }
+
+          const { deleted, issueDeleted } = yield* eventId === undefined
+            ? admin.removeHostEvents(id, host)
+            : admin.removeEvent(id, host, eventId);
+
+          yield* Console.log(
+            `Deleted ${eventCount(deleted)} from ${host} in ${id}${issueDeleted ? ", and the issue, which had no others" : ""}`,
+          );
+        }
+      }),
+    );
+
+    const kept = yield* Effect.gen(function* () {
+      const all = yield* withBackupAdmin(
+        input.server,
+        BackupAdmin.use((admin) => admin.list),
+      );
+
+      return all.length;
+    }).pipe(
+      // What was asked for is done, so this can't fail it
+      Effect.catch((error) =>
+        Effect.as(
+          Console.log(`Couldn't check for kept backups: ${error.message}`),
+          0,
+        ),
+      ),
+    );
+
+    if (kept > 0) {
+      yield* Console.log(
+        "Backups kept on the server still hold what was deleted: see triage backups list",
+      );
+    }
+  }),
+).pipe(
+  Command.withDescription(
+    "Delete issues for good, or only some of an issue's events. It can't be undone. To hide noise that keeps happening, mute it instead",
+  ),
+);
+
 const triage = Command.make("triage").pipe(
   Command.withDescription(
     "Capture crashes and errors from your machines, decide which are worth fixing, and suggest fixes",
@@ -1778,6 +1879,7 @@ const triage = Command.make("triage").pipe(
     note,
     merge,
     unmerge,
+    deleteCommand,
     agreementCommand,
     mcp,
     agent,

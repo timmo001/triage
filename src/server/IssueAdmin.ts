@@ -73,6 +73,36 @@ export class IssueAdmin extends Context.Service<
       | Api.NothingToUnmerge
       | IssueAdminError
     >;
+    /** Delete an issue and everything it owns. It can't be undone. */
+    remove(
+      id: string,
+    ): Effect.Effect<
+      Api.DeletedIssue,
+      Api.IssueNotFound | Api.IssueRedirected | IssueAdminError
+    >;
+    /** Delete one event, and the issue if it was its last. */
+    removeEvent(
+      id: string,
+      host: string,
+      eventId: string,
+    ): Effect.Effect<
+      Api.DeletedEvents,
+      | Api.IssueNotFound
+      | Api.IssueRedirected
+      | Api.EventNotFound
+      | IssueAdminError
+    >;
+    /** Delete an issue's events from a host, and the issue if none are left. */
+    removeHostEvents(
+      id: string,
+      host: string,
+    ): Effect.Effect<
+      Api.DeletedEvents,
+      | Api.IssueNotFound
+      | Api.IssueRedirected
+      | Api.HostEventsNotFound
+      | IssueAdminError
+    >;
     readonly agreement: Effect.Effect<
       ReadonlyArray<Api.Agreement>,
       IssueAdminError
@@ -160,6 +190,38 @@ export class IssueAdmin extends Context.Service<
                 StoreError: (error) => Effect.fail(toIssueAdminError(error)),
               }),
             ),
+          remove: (id) =>
+            store.deleteIssue(id).pipe(
+              Effect.map((events) => ({ id, events })),
+              Effect.catchTags({
+                IssueNotFound: () => Effect.fail(new Api.IssueNotFound({ id })),
+                IssueRedirected: ({ targetId }) =>
+                  Effect.fail(new Api.IssueRedirected({ id, targetId })),
+                StoreError: (error) => Effect.fail(toIssueAdminError(error)),
+              }),
+            ),
+          removeEvent: (id, host, eventId) =>
+            store.deleteEvent(id, host, eventId).pipe(
+              Effect.catchTags({
+                IssueNotFound: () => Effect.fail(new Api.IssueNotFound({ id })),
+                IssueRedirected: ({ targetId }) =>
+                  Effect.fail(new Api.IssueRedirected({ id, targetId })),
+                EventNotFound: () =>
+                  Effect.fail(new Api.EventNotFound({ id, host, eventId })),
+                StoreError: (error) => Effect.fail(toIssueAdminError(error)),
+              }),
+            ),
+          removeHostEvents: (id, host) =>
+            store.deleteHostEvents(id, host).pipe(
+              Effect.catchTags({
+                IssueNotFound: () => Effect.fail(new Api.IssueNotFound({ id })),
+                IssueRedirected: ({ targetId }) =>
+                  Effect.fail(new Api.IssueRedirected({ id, targetId })),
+                HostEventsNotFound: () =>
+                  Effect.fail(new Api.HostEventsNotFound({ id, host })),
+                StoreError: (error) => Effect.fail(toIssueAdminError(error)),
+              }),
+            ),
           agreement: store.labelledDecisions.pipe(
             Effect.map(agreement),
             Effect.mapError(toIssueAdminError),
@@ -228,7 +290,43 @@ export class IssueAdmin extends Context.Service<
               ]),
             );
 
+            const isDeleteError = Schema.is(
+              Schema.Union([
+                Api.IssueNotFound,
+                Api.IssueRedirected,
+                Api.EventNotFound,
+                Api.HostEventsNotFound,
+              ]),
+            );
+
             return IssueAdmin.of({
+              remove: (id) =>
+                client.issues
+                  .remove({ params: { id } })
+                  .pipe(
+                    Effect.mapError((error) =>
+                      Schema.is(Api.IssueNotFound)(error) ||
+                      Schema.is(Api.IssueRedirected)(error)
+                        ? error
+                        : toIssueAdminError(error),
+                    ),
+                  ),
+              removeEvent: (id, host, eventId) =>
+                client.issues
+                  .removeEvent({ params: { id, host, eventId } })
+                  .pipe(
+                    Effect.catchIf(
+                      (error) => !isDeleteError(error),
+                      (error) => Effect.fail(toIssueAdminError(error)),
+                    ),
+                  ),
+              removeHostEvents: (id, host) =>
+                client.issues.removeHostEvents({ params: { id, host } }).pipe(
+                  Effect.catchIf(
+                    (error) => !isDeleteError(error),
+                    (error) => Effect.fail(toIssueAdminError(error)),
+                  ),
+                ),
               list: (options) =>
                 client.issues
                   .list({ query: options })

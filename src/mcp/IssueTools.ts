@@ -1,5 +1,5 @@
 import { Api, Event, Issue } from "@timmo001/effect-triage";
-import { Effect, Schema } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import { McpProtocol, Tool, Toolkit } from "effect/ai";
 import packageJson from "../../package.json" with { type: "json" };
 import { IssueAdmin } from "../server/IssueAdmin.js";
@@ -211,6 +211,42 @@ const MergeIssues = Tool.make("merge_issues", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false);
 
+const deleteWarning =
+  "Only after asking the user: show them what will be deleted and why, since deleting can't be undone, and kept backups still hold copies. To hide noise that keeps happening, mute the issue instead.";
+
+const DeleteIssue = Tool.make("delete_issue", {
+  description: `Delete a triage issue for good, with its events, decisions, suggested fixes, notes and label, such as a test event's or one that should never have been kept. The same fault afterwards starts a new issue. ${deleteWarning}`,
+  parameters: Schema.Struct({ issue: IssueParameter }),
+  success: Api.DeletedIssue,
+  failure: IssueToolError,
+  failureMode: "return",
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false);
+
+const DeleteIssueEvents = Tool.make("delete_issue_events", {
+  description: `Delete events from a triage issue for good: one event with eventId, or all of the issue's events from a host, expired ones too, without it. Suggested fixes based on a deleted event go with it, and an issue left with no events is deleted. ${deleteWarning}`,
+  parameters: Schema.Struct({
+    issue: IssueParameter,
+    host: Schema.String.annotate({
+      description: "The host the events are from",
+    }),
+    eventId: Schema.optionalKey(Schema.String).annotate({
+      description:
+        "One event's ID, from get_issue_events. Leave it out to delete all of the host's",
+    }),
+  }),
+  success: Api.DeletedEvents,
+  failure: IssueToolError,
+  failureMode: "return",
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false);
+
 /**
  * Tools for agents to find and read a server's issues and their events, to
  * resolve, mute, reopen, label and merge them, and to note why.
@@ -226,8 +262,42 @@ export const IssueTools = Toolkit.make(
   MergeIssues,
 );
 
+/**
+ * The tools that delete for good, apart so they can be left out where
+ * nothing makes an agent ask first.
+ */
+export const DeleteTools = Toolkit.make(DeleteIssue, DeleteIssueEvents);
+
+/** Every tool, for agents whose host asks before a destructive one. */
+export const AllIssueTools = Toolkit.merge(IssueTools, DeleteTools);
+
 const toIssueToolError = (error: { readonly message: string }) =>
   new IssueToolError({ message: error.message });
+
+export const DeleteToolsLayer = DeleteTools.toLayer(
+  Effect.gen(function* () {
+    const admin = yield* IssueAdmin;
+
+    return DeleteTools.of({
+      delete_issue: Effect.fn("IssueTools.delete_issue")(function* ({ issue }) {
+        return yield* admin
+          .remove(issueId(issue))
+          .pipe(Effect.mapError(toIssueToolError));
+      }),
+      delete_issue_events: Effect.fn("IssueTools.delete_issue_events")(
+        function* ({ issue, host, eventId }) {
+          const id = issueId(issue);
+
+          return yield* (
+            eventId === undefined
+              ? admin.removeHostEvents(id, host)
+              : admin.removeEvent(id, host, eventId)
+          ).pipe(Effect.mapError(toIssueToolError));
+        },
+      ),
+    });
+  }),
+);
 
 export const IssueToolsLayer = IssueTools.toLayer(
   Effect.gen(function* () {
@@ -357,3 +427,14 @@ export const mcpOptions = {
     McpProtocol.v2024_11_05,
   ],
 } as const;
+
+export const AllIssueToolsLayer = Layer.mergeAll(
+  IssueToolsLayer,
+  DeleteToolsLayer,
+);
+
+/** For the transports that have the delete tools too. */
+export const allMcpOptions = {
+  ...mcpOptions,
+  instructions: `${mcpOptions.instructions} delete_issue and delete_issue_events delete for good: only after asking the user, and only for what shouldn't be kept, not to tidy away noise, which muting does.`,
+};
