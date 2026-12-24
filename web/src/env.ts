@@ -40,3 +40,6 @@ export const currentPage = (): string => {
 
 /** Why nothing can be changed, when it can't. */
 export const readOnly: string | undefined = undefined;
+
+/** Turns off a control that changes data, where nothing can be changed. */
+export const turnOff: ((element: Element) => void) | undefined = undefined;

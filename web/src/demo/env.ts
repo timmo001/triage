@@ -9,6 +9,33 @@ import { demoStorage } from "./storage.js";
 /** Why the demo's controls are off. */
 export const readOnly = "The demo is read only." satisfies typeof Env.readOnly;
 
+const refuse = (event: Event) => {
+  event.preventDefault();
+  event.stopImmediatePropagation();
+};
+
+/**
+ * Stays focusable, with `aria-disabled` rather than `disabled`, so a keyboard
+ * or screen reader can reach the reason.
+ */
+export const turnOff = ((element: Element) => {
+  element.setAttribute("data-read-only", "");
+  element.setAttribute("aria-disabled", "true");
+  element.setAttribute("title", readOnly);
+
+  if (element instanceof HTMLElement) {
+    element.style.opacity = "0.5";
+    element.style.cursor = "default";
+  }
+
+  if (element instanceof HTMLTextAreaElement) {
+    element.readOnly = true;
+  }
+
+  // Added once however often this runs, and ahead of the control's own
+  element.addEventListener("click", refuse, { capture: true });
+}) satisfies typeof Env.turnOff;
+
 export const httpClient = Layer.effect(
   HttpClient.HttpClient,
   fakeServer(data, {

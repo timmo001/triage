@@ -45,48 +45,57 @@ const server = Effect.gen(function* () {
 const url = (pathname: string) => `http://demo.test/embeds/demo${pathname}`;
 
 describe("the demo", () => {
-  test("its data decodes and is the same on every build", () =>
-    Effect.gen(function* () {
-      const data = yield* demoData;
+  test(
+    "its data decodes and is the same on every build",
+    () =>
+      Effect.gen(function* () {
+        const data = yield* demoData;
 
-      expect(yield* demoData).toEqual(data);
+        expect(yield* demoData).toEqual(data);
 
-      const client = yield* server;
+        const client = yield* server;
 
-      /** Reads a route and decodes the answer as the web UI would. */
-      const read = Effect.fnUntraced(function* <A>(
-        route: string,
-        schema: Schema.Codec<A, unknown>,
-      ) {
-        const response = yield* client.get(url(route));
+        /** Reads a route and decodes the answer as the web UI would. */
+        const read = Effect.fnUntraced(function* <A>(
+          route: string,
+          schema: Schema.Codec<A, unknown>,
+        ) {
+          const response = yield* client.get(url(route));
 
-        expect(response.status).toBe(200);
+          expect(response.status).toBe(200);
 
-        return yield* Schema.decodeUnknownEffect(schema)(yield* response.json);
-      });
+          return yield* Schema.decodeUnknownEffect(schema)(
+            yield* response.json,
+          );
+        });
 
-      const issues = yield* read(
-        "/api/issues/?limit=500",
-        Schema.Array(Api.IssueSummary),
-      );
-
-      expect(issues.length).toBe(data.issues.length);
-      expect(new Set(issues.map((issue) => issue.id)).size).toBe(issues.length);
-
-      for (const { id } of issues) {
-        yield* read(`/api/issues/${id}`, Api.IssueReview);
-        yield* read(`/api/issues/${id}/events`, Api.IssueEvents);
-        yield* read(
-          `/api/issues/${id}/similar`,
-          Schema.Array(Api.SimilarIssue),
+        const issues = yield* read(
+          "/api/issues/?limit=500",
+          Schema.Array(Api.IssueSummary),
         );
-      }
 
-      yield* read("/api/issues/counts", Api.IssueCounts);
-      yield* read("/api/hosts/", Schema.Array(Api.HostSummary));
-      yield* read("/api/backups/", Schema.Array(Api.BackupFile));
-      yield* read("/api/translations", Api.Translations);
-    }).pipe(Effect.scoped, run));
+        expect(issues.length).toBe(data.issues.length);
+        expect(new Set(issues.map((issue) => issue.id)).size).toBe(
+          issues.length,
+        );
+
+        for (const { id } of issues) {
+          yield* read(`/api/issues/${id}`, Api.IssueReview);
+          yield* read(`/api/issues/${id}/events`, Api.IssueEvents);
+          yield* read(
+            `/api/issues/${id}/similar`,
+            Schema.Array(Api.SimilarIssue),
+          );
+        }
+
+        yield* read("/api/issues/counts", Api.IssueCounts);
+        yield* read("/api/hosts/", Schema.Array(Api.HostSummary));
+        yield* read("/api/backups/", Schema.Array(Api.BackupFile));
+        yield* read("/api/translations", Api.Translations);
+      }).pipe(Effect.scoped, run),
+    // Reads every issue, which outlasts the default when other checks run
+    30_000,
+  );
 
   test("refuses every write in the API", () =>
     Effect.gen(function* () {
