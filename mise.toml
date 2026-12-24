@@ -29,6 +29,11 @@ description = "Compile a minified, bytecode-cached triage binary"
 depends = ["install"]
 run = "bun run build"
 
+[tasks."demo:build"]
+description = "Build the read-only demo of the web UI into web/dist-demo"
+depends = ["install"]
+run = "bun web/build-demo.ts"
+
 [tasks."build:packages"]
 description = "Build @timmo001/effect-triage and @timmo001/effect-triage-client into their dist directories"
 depends = ["install"]
