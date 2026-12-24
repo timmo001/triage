@@ -571,6 +571,11 @@ export class TriageIssue extends LitElement {
         color: var(--triage-muted);
       }
 
+      /* Scrolls sideways rather than widening the page on a phone */
+      .decisions {
+        overflow-x: auto;
+      }
+
       table {
         width: 100%;
         border-collapse: collapse;
@@ -1256,37 +1261,39 @@ const renderDecisions = (decisions: ReadonlyArray<Api.IssueDecision>) =>
   decisions.length === 0
     ? html`<p class="muted-text">${t("decisions.none")}</p>`
     : html`
-        <table>
-          <thead>
-            <tr>
-              <th>${t("decisions.model")}</th>
-              <th>${t("decisions.worth")}</th>
-              <th>${t("decisions.severity")}</th>
-              <th>${t("decisions.cause")}</th>
-              <th>${t("decisions.by")}</th>
-              <th>${t("decisions.decided")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${decisions.map(
-              (decision) => html`
-                <tr>
-                  <td>${decision.model}</td>
-                  <td class="worth">${formatPercent(decision.worth)}</td>
-                  <td>${severityLabel(decision.severity)}</td>
-                  <td>${causeTitle(decision.cause)}</td>
-                  <td>${decision.by ?? t("unknown")}</td>
-                  <td title=${formatTime(decision.decidedAt)}>
-                    ${t("issue.agoAt", {
-                      ago: ago(decision.decidedAt),
-                      events: eventCount(decision.issueCount),
-                    })}
-                  </td>
-                </tr>
-              `,
-            )}
-          </tbody>
-        </table>
+        <div class="decisions">
+          <table>
+            <thead>
+              <tr>
+                <th>${t("decisions.model")}</th>
+                <th>${t("decisions.worth")}</th>
+                <th>${t("decisions.severity")}</th>
+                <th>${t("decisions.cause")}</th>
+                <th>${t("decisions.by")}</th>
+                <th>${t("decisions.decided")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${decisions.map(
+                (decision) => html`
+                  <tr>
+                    <td>${decision.model}</td>
+                    <td class="worth">${formatPercent(decision.worth)}</td>
+                    <td>${severityLabel(decision.severity)}</td>
+                    <td>${causeTitle(decision.cause)}</td>
+                    <td>${decision.by ?? t("unknown")}</td>
+                    <td title=${formatTime(decision.decidedAt)}>
+                      ${t("issue.agoAt", {
+                        ago: ago(decision.decidedAt),
+                        events: eventCount(decision.issueCount),
+                      })}
+                    </td>
+                  </tr>
+                `,
+              )}
+            </tbody>
+          </table>
+        </div>
       `;
 
 // The text comes from a language model or a note, so it's sanitised before
