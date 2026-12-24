@@ -3401,7 +3401,7 @@ export class Store extends Context.Service<
           yield* sql`
             SELECT * FROM (${summaries({}, now)})
             WHERE id != ${row.value.id}
-              AND instr(fingerprint, ${Fingerprint.family(row.value.fingerprint)}) = 1
+              AND instr(fingerprint || '|', ${Fingerprint.family(row.value.fingerprint)}) = 1
             ORDER BY state = 'resolved' DESC, last_seen DESC, id
             LIMIT ${limit}
           `,
