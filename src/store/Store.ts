@@ -4047,15 +4047,6 @@ export class Store extends Context.Service<
     const toStoreError = (cause: SqlError.SqlError) =>
       Effect.fail(new StoreError({ cause }));
 
-    const latestEvent = SqlSchema.findOneOption({
-      Request: Schema.Struct({ id: Schema.String, fingerprint: Schema.String }),
-      Result: Schema.Struct({ data: EventJson }),
-      execute: ({ id, fingerprint }) => sql`
-        SELECT data FROM events WHERE issue_id = ${id} AND fingerprint = ${fingerprint}
-        ORDER BY timestamp DESC LIMIT 1
-      `,
-    });
-
     /** Both issues of a pair, as they are now, the lower ID first. */
     const pairOf = Effect.fnUntraced(function* (
       issueId: string,
@@ -4750,6 +4741,15 @@ export class Store extends Context.Service<
         Effect.fail(new StoreError({ cause })),
       ),
     );
+
+    const latestEvent = SqlSchema.findOneOption({
+      Request: Schema.Struct({ id: Schema.String, fingerprint: Schema.String }),
+      Result: Schema.Struct({ data: EventJson }),
+      execute: ({ id, fingerprint }) => sql`
+        SELECT data FROM events WHERE issue_id = ${id} AND fingerprint = ${fingerprint}
+        ORDER BY timestamp DESC LIMIT 1
+      `,
+    });
 
     /**
      * A new, empty issue for a fingerprint leaving `source`, under its own ID
