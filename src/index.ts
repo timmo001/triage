@@ -36,6 +36,7 @@ import { layerOptions } from "./options.js";
 import { Redactor } from "./redact.js";
 import { BackupAdmin } from "./server/BackupAdmin.js";
 import * as Expiry from "./server/Expiry.js";
+import * as MergeSuggestions from "./server/MergeSuggestions.js";
 import { IssueAdmin } from "./server/IssueAdmin.js";
 import * as Server from "./server/Server.js";
 import { TokenAdmin } from "./server/TokenAdmin.js";
@@ -201,6 +202,18 @@ const date = (millis: number) => new Date(millis).toISOString();
 const summaryLine = (issue: Api.IssueSummary) =>
   `${issue.id}  ${issue.state.padEnd(9)}  ${String(issue.count).padStart(6)}  ${date(issue.lastSeen)}  ${issue.title}`;
 
+/** Why each rule suggests that two issues are the same problem. */
+const mergeReasons: Record<Api.MergeSuggestionRule, string> = {
+  "crash-stack": "The same program and signal, with a frame in common",
+  "crash-cooccur": "The same program and signal, crashing together",
+  "crash-log": "A crash and the error the program logs as it crashes",
+  "unit-start-limit":
+    "A unit that gave up restarting, and the failure behind it",
+  "log-prefix": "The same error, one cut short",
+  "log-traceback": "Errors ending in the same exception",
+  "log-tokens": "The same words, with other punctuation or numbers",
+};
+
 const noteLines = (notes: ReadonlyArray<Api.IssueNote>) =>
   notes.map(
     (note) =>
@@ -353,6 +366,15 @@ const issueCommand = Command.make(
         : [
             "Nearby:",
             ...review.nearby.map((near) => `  ${summaryLine(near)}`),
+          ]),
+      ...(review.mergeSuggestions.length === 0
+        ? []
+        : [
+            "Possibly the same as:",
+            ...review.mergeSuggestions.map(
+              (other) =>
+                `  ${summaryLine(other)}\n    ${mergeReasons[other.rule]}`,
+            ),
           ]),
       "Latest events:",
       ...review.events.map((event) => `  ${eventLine(event)}`),
@@ -1386,6 +1408,7 @@ const serve = Command.make(
         Layer.mergeAll(
           Server.layer(input),
           Expiry.layer({ days: input.eventDays }),
+          MergeSuggestions.layer,
           yield* processLoops(input),
           homeAssistantCollection,
         ).pipe(

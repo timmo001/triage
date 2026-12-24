@@ -1619,6 +1619,97 @@ describe("Store deletes", () => {
   });
 });
 
+describe("Store merge suggestions", () => {
+  // The same words with other punctuation, so each two of these are suggested.
+  // Far enough apart that no rule joins them as one log burst
+  const failing = (id: string, end: string, age: number) =>
+    error(id, "sync", {
+      message: `Couldn't sync the repository${end}`,
+      timestamp: now - age * 60_000,
+    });
+
+  const first = failing("a", ":", 1);
+  const second = failing("b", "", 2);
+  const third = failing("c", "!", 3);
+
+  const suggested = (id: string) =>
+    Effect.gen(function* () {
+      const store = yield* Store;
+      yield* store.suggestMerges;
+      const review = Option.getOrThrow(yield* store.review(id, 1));
+
+      return review.mergeSuggestions.map((other) => other.id).toSorted();
+    });
+
+  test("never suggests a dismissed pair again, merged or unmerged", async () => {
+    const result = await withFile(() =>
+      Effect.gen(function* () {
+        const store = yield* Store;
+
+        yield* store.add([first, second, third]);
+        const before = yield* suggested(issueOf(second));
+
+        yield* store.dismissMergeSuggestion(
+          issueOf(first),
+          issueOf(second),
+          "test",
+        );
+        const dismissed = yield* suggested(issueOf(second));
+
+        // The dismissed one joins the third, which the second still matches
+        yield* store.merge([issueOf(first), issueOf(third)], "test");
+        const merged = yield* suggested(issueOf(second));
+
+        yield* store.unmerge(
+          issueOf(third),
+          Issue.fromEvent(first).fingerprint,
+          "test",
+        );
+        const unmerged = yield* suggested(issueOf(first));
+
+        return { before, dismissed, merged, unmerged };
+      }),
+    );
+
+    expect(result).toEqual({
+      before: [issueOf(first), issueOf(third)].toSorted(),
+      dismissed: [issueOf(third)],
+      merged: [],
+      // Unmerging dismisses the two it split, and the earlier dismissal holds
+      unmerged: [],
+    });
+  });
+
+  test("deletes an issue's suggestions with it, dismissed ones too", async () => {
+    const left = await withFile((filename) =>
+      Effect.gen(function* () {
+        const store = yield* Store;
+
+        yield* store.add([first, second, third]);
+        yield* store.suggestMerges;
+        yield* store.dismissMergeSuggestion(
+          issueOf(first),
+          issueOf(second),
+          "test",
+        );
+        yield* store.deleteIssue(issueOf(first));
+
+        using db = new Database(filename, { readonly: true });
+
+        return db
+          .query<{ issue_a: string; issue_b: string }, []>(
+            "SELECT issue_a, issue_b FROM merge_suggestions",
+          )
+          .all();
+      }),
+    );
+
+    expect(left.map((row) => [row.issue_a, row.issue_b])).toEqual([
+      [issueOf(second), issueOf(third)].toSorted(),
+    ]);
+  });
+});
+
 describe("Store container levels", () => {
   test("resolves containers' warnings and regroups the other log errors, losing nothing a person did", async () => {
     // Stored as placeholders, whose fingerprints stand for the old ones, then

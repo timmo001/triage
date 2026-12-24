@@ -32,6 +32,7 @@ import {
   redactDashedIps,
   redactGeneric,
 } from "../redact.js";
+import * as Suggestions from "./mergeSuggestions.js";
 import * as Rules from "./rules.js";
 import { isContainerInfoOrWarning } from "../level.js";
 
@@ -2262,6 +2263,28 @@ const migrationSteps = {
   }),
   // Containers' info and warnings resolved, and log errors regrouped
   "0025_container_levels": settleContainerLevels(),
+  // Pairs of issues that may be the same problem, the lower ID first. No
+  // foreign keys, so a decision outlasts its issues being merged away. A rule
+  // is left out of a pair dismissed before any rule suggested it.
+  "0026_merge_suggestions": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+
+    yield* sql`
+      CREATE TABLE merge_suggestions (
+        issue_a TEXT NOT NULL,
+        issue_b TEXT NOT NULL,
+        rule TEXT,
+        status TEXT NOT NULL DEFAULT 'open',
+        created_at INTEGER NOT NULL,
+        decided_at INTEGER,
+        decided_by TEXT,
+        PRIMARY KEY (issue_a, issue_b),
+        CHECK (issue_a < issue_b)
+      )
+    `;
+
+    yield* sql`CREATE INDEX merge_suggestions_b ON merge_suggestions (issue_b)`;
+  }),
 };
 
 const migrations = SqliteMigrator.fromRecord(migrationSteps);
@@ -2521,6 +2544,22 @@ export class Store extends Context.Service<
       Option.Option<ReadonlyArray<Api.SimilarIssue>>,
       StoreError
     >;
+    /**
+     * Work out which open issues may be the same problem, keeping every pair
+     * that was dismissed. Returns how many pairs are suggested.
+     */
+    readonly suggestMerges: Effect.Effect<number, StoreError>;
+    /** Never suggest that two issues are the same again. */
+    dismissMergeSuggestion(
+      issueId: string,
+      otherId: string,
+      by: string,
+    ): Effect.Effect<void, IssueNotFound | StoreError>;
+    /** Take back a dismissal, so the two can be suggested again. */
+    restoreMergeSuggestion(
+      issueId: string,
+      otherId: string,
+    ): Effect.Effect<void, IssueNotFound | StoreError>;
     /** Add a token. Returns false when the name is already taken in its scope. */
     addToken(
       scope: TokenScope,
@@ -3506,6 +3545,16 @@ export class Store extends Context.Service<
       Effect.mapError((cause) => new StoreError({ cause })),
     );
 
+    /** The suggested pairs whose issues are both still open. */
+    const openSuggestions = sql`(
+      SELECT issue_a, issue_b, rule FROM merge_suggestions
+      WHERE status = 'open' AND (
+        SELECT COUNT(*) FROM issues AS side
+        WHERE side.id IN (issue_a, issue_b)
+          AND side.status = 'open' AND side.count > 0
+      ) = 2
+    )`;
+
     /** Issues as summaries, with each one's state worked out as of `now`. */
     const summaries = (filters: Api.IssueFilters, now: number) => {
       const where = [
@@ -3529,6 +3578,14 @@ export class Store extends Context.Service<
         ...(filters.search === undefined || filters.search === ""
           ? []
           : [sql`instr(lower(title), lower(${filters.search})) > 0`]),
+        ...(filters.suggested === true
+          ? [
+              sql`id IN (
+                SELECT pair.issue_a FROM ${openSuggestions} AS pair
+                UNION SELECT pair.issue_b FROM ${openSuggestions} AS pair
+              )`,
+            ]
+          : []),
       ];
 
       return sql`
@@ -3945,6 +4002,258 @@ export class Store extends Context.Service<
         .toSorted((a, b) => b.near - a.near || b.lastSeen - a.lastSeen);
     });
 
+    /** The issues that may be the same problem as one, the likeliest first. */
+    const mergeSuggestions = Effect.fnUntraced(function* (id: string) {
+      const found = yield* sql<{ id: string; rule: Api.MergeSuggestionRule }>`
+        SELECT pair.issue_b AS id, pair.rule FROM ${openSuggestions} AS pair
+        WHERE pair.issue_a = ${id}
+        UNION ALL
+        SELECT pair.issue_a AS id, pair.rule FROM ${openSuggestions} AS pair
+        WHERE pair.issue_b = ${id}
+      `;
+
+      if (found.length === 0) {
+        return [];
+      }
+
+      const rules = new Map(found.map((row) => [row.id, row.rule]));
+      const now = yield* Clock.currentTimeMillis;
+
+      const rows = yield* decodeSummaries(
+        yield* sql`
+          SELECT * FROM (${summaries({}, now)})
+          WHERE id IN ${sql.in([...rules.keys()])}
+        `,
+      );
+
+      return rows
+        .flatMap((row): Array<Api.MergeSuggestion> => {
+          const rule = rules.get(row.id);
+
+          return rule === undefined
+            ? []
+            : [Object.assign(toSummary(row, now, windows), { rule })];
+        })
+        .toSorted(
+          (a, b) =>
+            Suggestions.rulePriority.indexOf(a.rule) -
+              Suggestions.rulePriority.indexOf(b.rule) ||
+            b.count - a.count ||
+            b.lastSeen - a.lastSeen,
+        )
+        .slice(0, Suggestions.maxPerIssue);
+    });
+
+    const toStoreError = (cause: SqlError.SqlError) =>
+      Effect.fail(new StoreError({ cause }));
+
+    const latestEvent = SqlSchema.findOneOption({
+      Request: Schema.Struct({ id: Schema.String, fingerprint: Schema.String }),
+      Result: Schema.Struct({ data: EventJson }),
+      execute: ({ id, fingerprint }) => sql`
+        SELECT data FROM events WHERE issue_id = ${id} AND fingerprint = ${fingerprint}
+        ORDER BY timestamp DESC LIMIT 1
+      `,
+    });
+
+    /** Both issues of a pair, as they are now, the lower ID first. */
+    const pairOf = Effect.fnUntraced(function* (
+      issueId: string,
+      otherId: string,
+    ) {
+      const ids: Array<string> = [];
+
+      for (const requested of [issueId, otherId]) {
+        const row = yield* findIssue(requested);
+
+        if (Option.isNone(row)) {
+          return yield* new IssueNotFound({ issueId: requested });
+        }
+
+        ids.push(row.value.id);
+      }
+
+      const [a = "", b = ""] = ids.toSorted();
+
+      return { a, b };
+    });
+
+    /** Record that two issues, both by their current IDs, aren't the same. */
+    const keepApart = Effect.fnUntraced(function* (
+      first: string,
+      second: string,
+      by: string,
+    ) {
+      // Already one issue
+      if (first === second) return;
+
+      const [a = "", b = ""] = [first, second].toSorted();
+      const now = yield* Clock.currentTimeMillis;
+
+      yield* sql`
+        INSERT INTO merge_suggestions
+          (issue_a, issue_b, status, created_at, decided_at, decided_by)
+        VALUES (${a}, ${b}, 'dismissed', ${now}, ${now}, ${by})
+        ON CONFLICT (issue_a, issue_b) DO UPDATE SET status = 'dismissed',
+          decided_at = excluded.decided_at, decided_by = excluded.decided_by
+      `;
+    });
+
+    const dismissMergeSuggestion = Effect.fn("Store.dismissMergeSuggestion")(
+      function* (issueId: string, otherId: string, by: string) {
+        const { a, b } = yield* pairOf(issueId, otherId);
+
+        yield* keepApart(a, b, by);
+      },
+      sql.withTransaction,
+      Effect.catchTag("SqlError", toStoreError),
+      Effect.catchTag("SchemaError", (cause) =>
+        Effect.fail(new StoreError({ cause })),
+      ),
+    );
+
+    const restoreMergeSuggestion = Effect.fn("Store.restoreMergeSuggestion")(
+      function* (issueId: string, otherId: string) {
+        const { a, b } = yield* pairOf(issueId, otherId);
+
+        const dismissed = sql`
+          issue_a = ${a} AND issue_b = ${b} AND status = 'dismissed'
+        `;
+
+        yield* sql`
+          DELETE FROM merge_suggestions WHERE ${dismissed} AND rule IS NULL
+        `;
+        yield* sql`
+          UPDATE merge_suggestions
+          SET status = 'open', decided_at = NULL, decided_by = NULL
+          WHERE ${dismissed}
+        `;
+      },
+      sql.withTransaction,
+      Effect.catchTag("SqlError", toStoreError),
+      Effect.catchTag("SchemaError", (cause) =>
+        Effect.fail(new StoreError({ cause })),
+      ),
+    );
+
+    /** Keep the stored suggestions to exactly the pairs found. */
+    const saveSuggestions = Effect.fnUntraced(function* (
+      found: ReadonlyArray<Suggestions.Pair>,
+    ) {
+      const now = yield* Clock.currentTimeMillis;
+
+      const wanted = new Map(
+        found.map((pair) => [`${pair.a} ${pair.b}`, pair]),
+      );
+
+      const stored = yield* sql<{
+        issue_a: string;
+        issue_b: string;
+        rule: string;
+      }>`
+        SELECT issue_a, issue_b, rule FROM merge_suggestions
+        WHERE status = 'open'
+      `;
+
+      for (const row of stored) {
+        const key = `${row.issue_a} ${row.issue_b}`;
+        const next = wanted.get(key);
+
+        if (next === undefined) {
+          yield* sql`
+            DELETE FROM merge_suggestions
+            WHERE issue_a = ${row.issue_a} AND issue_b = ${row.issue_b}
+          `;
+        } else if (next.rule === row.rule) {
+          wanted.delete(key);
+        }
+      }
+
+      for (const { a, b, rule } of wanted.values()) {
+        // Either issue may have been deleted or merged away since it was read
+        yield* sql`
+          INSERT INTO merge_suggestions (issue_a, issue_b, rule, created_at)
+          SELECT ${a}, ${b}, ${rule}, ${now}
+          WHERE (SELECT COUNT(*) FROM issues WHERE id IN (${a}, ${b})) = 2
+          ON CONFLICT (issue_a, issue_b) DO UPDATE SET rule = excluded.rule
+          WHERE merge_suggestions.status = 'open'
+        `;
+      }
+    });
+
+    /** How many of an issue's latest events had one of another's nearby. */
+    const eventsNear = Effect.fnUntraced(function* (
+      mine: string,
+      other: string,
+    ) {
+      const [row] = yield* sql<{ near: number }>`
+        SELECT COUNT(*) AS near FROM (
+          SELECT host, timestamp FROM events WHERE issue_id = ${mine}
+          ORDER BY timestamp DESC LIMIT ${Api.latestEvents}
+        ) AS latest
+        WHERE EXISTS (
+          SELECT 1 FROM events WHERE issue_id = ${other}
+            AND host = latest.host
+            AND timestamp BETWEEN latest.timestamp - ${Api.nearbyMillis}
+              AND latest.timestamp + ${Api.nearbyMillis}
+        )
+      `;
+
+      yield* Effect.yieldNow;
+
+      return row?.near ?? 0;
+    });
+
+    // The oldest of the fingerprint an issue is titled from: it stays the same
+    // between passes, and is reached without reading past everything an issue
+    // took in after it
+    const sampleEvent = SqlSchema.findOneOption({
+      Request: Schema.Struct({ id: Schema.String, fingerprint: Schema.String }),
+      Result: Schema.Struct({ data: EventJson }),
+      execute: ({ id, fingerprint }) => sql`
+        SELECT data FROM events WHERE issue_id = ${id} AND fingerprint = ${fingerprint}
+        ORDER BY timestamp LIMIT 1
+      `,
+    });
+
+    // Read an issue at a time, outside any transaction, so uploads carry on
+    // between the reads
+    const suggestMerges = Effect.gen(function* () {
+      const open = yield* sql<{
+        id: string;
+        fingerprint: string;
+        title: string;
+        count: number;
+      }>`
+        SELECT id, fingerprint, title, count FROM issues
+        WHERE status = 'open' AND count > 0
+      `;
+
+      const candidates: Array<Suggestions.Candidate> = [];
+
+      for (const issue of open) {
+        const sample = yield* sampleEvent(issue);
+
+        if (Option.isSome(sample)) {
+          candidates.push({ ...issue, event: sample.value.data });
+        }
+
+        yield* Effect.yieldNow;
+      }
+
+      const found = yield* Suggestions.suggest(candidates, eventsNear);
+
+      yield* sql.withTransaction(saveSuggestions(found));
+
+      return found.length;
+    }).pipe(
+      Effect.catchTag("SqlError", toStoreError),
+      Effect.catchTag("SchemaError", (cause) =>
+        Effect.fail(new StoreError({ cause })),
+      ),
+      Effect.withSpan("Store.suggestMerges"),
+    );
+
     const review = Effect.fn("Store.review")(
       function* (requested: string, limit: number) {
         const detail = yield* issue(requested, limit);
@@ -3990,6 +4299,7 @@ export class Store extends Context.Service<
           notes: notes.map(toNote),
           fingerprints,
           nearby,
+          mergeSuggestions: yield* mergeSuggestions(id),
         });
       },
       Effect.mapError((cause) => new StoreError({ cause })),
@@ -4262,9 +4572,6 @@ export class Store extends Context.Service<
       })}
     `;
 
-    const toStoreError = (cause: SqlError.SqlError) =>
-      Effect.fail(new StoreError({ cause }));
-
     const setStatus = Effect.fn("Store.setStatus")(
       function* (issueId: string, status: Issue.Status, change: StatusChange) {
         const now = yield* Clock.currentTimeMillis;
@@ -4319,6 +4626,46 @@ export class Store extends Context.Service<
       Effect.catchTag("SqlError", toStoreError),
     );
 
+    /** Move what was suggested and dismissed along with issues being merged. */
+    const mergeSuggested = Effect.fnUntraced(function* (
+      kept: string,
+      gone: ReadonlyArray<string>,
+      by: string,
+    ) {
+      const now = yield* Clock.currentTimeMillis;
+      const all = [kept, ...gone];
+
+      yield* sql`
+        UPDATE merge_suggestions
+        SET status = 'merged', decided_at = ${now}, decided_by = ${by}
+        WHERE status = 'open' AND issue_a IN ${sql.in(all)}
+          AND issue_b IN ${sql.in(all)}
+      `;
+      // A dismissal holds for the kept issue too. The merged issue's own row
+      // stays, for when it's unmerged again
+      yield* sql`
+        INSERT INTO merge_suggestions
+          (issue_a, issue_b, rule, status, created_at, decided_at, decided_by)
+        SELECT min(other, ${kept}), max(other, ${kept}), rule, 'dismissed',
+          created_at, decided_at, decided_by
+        FROM (
+          SELECT CASE WHEN issue_a IN ${sql.in(gone)} THEN issue_b
+            ELSE issue_a END AS other, *
+          FROM merge_suggestions
+          WHERE status = 'dismissed'
+            AND (issue_a IN ${sql.in(gone)} OR issue_b IN ${sql.in(gone)})
+        )
+        WHERE other NOT IN ${sql.in(all)}
+        ON CONFLICT (issue_a, issue_b) DO UPDATE SET status = 'dismissed',
+          decided_at = excluded.decided_at, decided_by = excluded.decided_by
+      `;
+      yield* sql`
+        DELETE FROM merge_suggestions
+        WHERE status = 'open'
+          AND (issue_a IN ${sql.in(gone)} OR issue_b IN ${sql.in(gone)})
+      `;
+    });
+
     const merge = Effect.fn("Store.merge")(
       function* (issueIds: ReadonlyArray<string>, by: string) {
         const found = new Map<string, typeof IssueRow.Type>();
@@ -4366,6 +4713,12 @@ export class Store extends Context.Service<
           yield* moveTallies({ from: id, to: kept.id });
         }
 
+        yield* mergeSuggested(
+          kept.id,
+          rest.map((row) => row.id),
+          by,
+        );
+
         yield* sql`
           UPDATE issues SET
             fingerprint = ${cause.fingerprint},
@@ -4397,15 +4750,6 @@ export class Store extends Context.Service<
         Effect.fail(new StoreError({ cause })),
       ),
     );
-
-    const latestEvent = SqlSchema.findOneOption({
-      Request: Schema.Struct({ id: Schema.String, fingerprint: Schema.String }),
-      Result: Schema.Struct({ data: EventJson }),
-      execute: ({ id, fingerprint }) => sql`
-        SELECT data FROM events WHERE issue_id = ${id} AND fingerprint = ${fingerprint}
-        ORDER BY timestamp DESC LIMIT 1
-      `,
-    });
 
     /**
      * A new, empty issue for a fingerprint leaving `source`, under its own ID
@@ -4627,6 +4971,8 @@ export class Store extends Context.Service<
           const unjoined = yield* unjoin(source, fingerprint, by);
 
           if (Option.isSome(unjoined)) {
+            yield* keepApart(source.id, unjoined.value, by);
+
             return unjoined.value;
           }
 
@@ -4686,6 +5032,8 @@ export class Store extends Context.Service<
           status: null,
           text: `Unmerged from ${source.id}`,
         });
+        // Unmerging says they aren't the same, so it counts as dismissing
+        yield* keepApart(source.id, id, by);
 
         return id;
       },
@@ -4740,6 +5088,9 @@ export class Store extends Context.Service<
       yield* sql`DELETE FROM suggestions WHERE issue_id = ${id}`;
       yield* sql`DELETE FROM labels WHERE issue_id = ${id}`;
       yield* sql`DELETE FROM notes WHERE issue_id = ${id}`;
+      yield* sql`
+        DELETE FROM merge_suggestions WHERE issue_a = ${id} OR issue_b = ${id}
+      `;
       yield* sql`DELETE FROM issues WHERE id = ${id}`;
 
       return owned.map((row) => row.fingerprint);
@@ -5102,6 +5453,9 @@ export class Store extends Context.Service<
       events,
       review,
       similar,
+      suggestMerges,
+      dismissMergeSuggestion,
+      restoreMergeSuggestion,
       addToken,
       tokenName,
       tokens,

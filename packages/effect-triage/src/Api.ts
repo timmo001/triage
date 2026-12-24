@@ -372,6 +372,8 @@ export const IssueFilters = Schema.Struct({
   label: Schema.optional(Schema.Array(LabelFilter)),
   /** Only issues whose title contains this, ignoring case. */
   search: Schema.optional(Schema.String),
+  /** Only issues with a suggestion that another may be the same problem. */
+  suggested: Schema.optional(Schema.Boolean),
 });
 
 export interface IssueFilters extends Schema.Schema.Type<typeof IssueFilters> {}
@@ -513,6 +515,27 @@ export interface IssueFingerprint extends Schema.Schema.Type<
   typeof IssueFingerprint
 > {}
 
+/**
+ * Why two issues may be the same problem: `crash-stack` for crashes sharing a
+ * frame, `crash-cooccur` for crashes happening together, `crash-log` for a
+ * crash and the error the program logs as it crashes, `unit-start-limit` for a
+ * unit that gave up restarting and what kept failing, `log-prefix` for one
+ * error being the other cut short, `log-traceback` for errors ending in the
+ * same exception, and `log-tokens` for the same words with other punctuation
+ * or numbers.
+ */
+export const MergeSuggestionRule = Schema.Literals([
+  "crash-stack",
+  "crash-cooccur",
+  "crash-log",
+  "unit-start-limit",
+  "log-prefix",
+  "log-traceback",
+  "log-tokens",
+]);
+
+export type MergeSuggestionRule = typeof MergeSuggestionRule.Type;
+
 /** The issue that issues were merged into, and the IDs that now lead to it. */
 export const Merged = Schema.Struct({
   id: Schema.String,
@@ -565,6 +588,20 @@ export const NearbyIssue = Schema.Struct({
 
 export interface NearbyIssue extends Schema.Schema.Type<typeof NearbyIssue> {}
 
+/**
+ * Another open issue that may be the same problem, by plain rules. Nothing is
+ * merged until someone merges it.
+ */
+export const MergeSuggestion = Schema.Struct({
+  ...IssueSummary.fields,
+  /** Why it's suggested. */
+  rule: MergeSuggestionRule,
+});
+
+export interface MergeSuggestion extends Schema.Schema.Type<
+  typeof MergeSuggestion
+> {}
+
 /** An issue with its latest events and what the models made of it. */
 export const IssueReview = Schema.Struct({
   ...IssueDetail.fields,
@@ -596,6 +633,13 @@ export const IssueReview = Schema.Struct({
    * this.
    */
   nearby: Schema.Array(NearbyIssue).pipe(
+    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
+  ),
+  /**
+   * Open issues that may be the same problem as this one, the likeliest
+   * first. Older servers don't send this.
+   */
+  mergeSuggestions: Schema.Array(MergeSuggestion).pipe(
     Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
   ),
 });
@@ -797,6 +841,26 @@ export class IssuesGroup extends HttpApiGroup.make("issues")
       success: Schema.Struct({ id: Schema.String }),
       error: [IssueNotFound, FingerprintNotFound, NothingToUnmerge],
     }),
+    /** Never suggest that two issues are the same again. */
+    HttpApiEndpoint.post(
+      "dismissMergeSuggestion",
+      "/:id/merge-suggestions/:otherId/dismiss",
+      {
+        params: { id: Schema.String, otherId: Schema.String },
+        success: HttpApiSchema.NoContent,
+        error: IssueNotFound,
+      },
+    ),
+    /** Take back a dismissal, so the two can be suggested again. */
+    HttpApiEndpoint.delete(
+      "restoreMergeSuggestion",
+      "/:id/merge-suggestions/:otherId/dismiss",
+      {
+        params: { id: Schema.String, otherId: Schema.String },
+        success: HttpApiSchema.NoContent,
+        error: IssueNotFound,
+      },
+    ),
     /**
      * Delete an issue and everything it owns. It can't be undone, and the
      * same fault afterwards starts a new issue.

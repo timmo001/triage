@@ -289,6 +289,28 @@ const IssuesHandlers = HttpApiBuilder.group(
           }),
         );
       }),
+      dismissMergeSuggestion: Effect.fn(function* ({ params }) {
+        const admin = yield* Api.CurrentAdmin;
+
+        yield* store
+          .dismissMergeSuggestion(params.id, params.otherId, admin.name)
+          .pipe(
+            Effect.catchTags({
+              IssueNotFound: (error) =>
+                Effect.fail(new Api.IssueNotFound({ id: error.issueId })),
+              StoreError: Effect.die,
+            }),
+          );
+      }),
+      restoreMergeSuggestion: Effect.fn(function* ({ params }) {
+        yield* store.restoreMergeSuggestion(params.id, params.otherId).pipe(
+          Effect.catchTags({
+            IssueNotFound: (error) =>
+              Effect.fail(new Api.IssueNotFound({ id: error.issueId })),
+            StoreError: Effect.die,
+          }),
+        );
+      }),
       unmerge: Effect.fn(function* ({ params, payload }) {
         const admin = yield* Api.CurrentAdmin;
 
