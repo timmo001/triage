@@ -136,6 +136,15 @@ export class TriageMergeSuggestions extends LitElement {
 
   #slide: (() => void) | undefined;
 
+  /**
+   * The button last pressed, and what takes the focus from it once it's
+   * replaced or its row goes.
+   */
+  #pressed: { readonly button: Node; readonly next: string } | undefined;
+
+  /** Whether that button has the focus, as an update starts. */
+  #held = false;
+
   override willUpdate(changed: PropertyValues<this>) {
     this.#slide =
       this.list === null
@@ -148,16 +157,44 @@ export class TriageMergeSuggestions extends LitElement {
       this.pending = undefined;
       this.failure = undefined;
       this.dismissed = [];
+      this.#pressed = undefined;
     } else if (changed.has("suggestions")) {
       this.dismissed = this.dismissed.filter(
         ({ other, restored }) =>
           !restored || !this.suggestions.some(({ id }) => id === other.id),
       );
     }
+
+    this.#held =
+      this.#pressed !== undefined &&
+      this.shadowRoot?.activeElement === this.#pressed.button;
   }
 
   override updated() {
     this.#slide?.();
+
+    if (this.#held && this.#pressed?.button.isConnected === false) {
+      void this.#focus(this.#pressed.next);
+    }
+  }
+
+  async #focus(selector: string) {
+    const target = this.shadowRoot?.querySelector(selector);
+
+    // A button just added has nothing to focus until it has drawn itself
+    if (target instanceof LitElement) {
+      await target.updateComplete;
+    }
+
+    if (target instanceof HTMLElement) {
+      target.focus();
+    }
+  }
+
+  #press({ currentTarget }: Event, next: string) {
+    if (currentTarget instanceof Node) {
+      this.#pressed = { button: currentTarget, next };
+    }
   }
 
   override render() {
@@ -176,7 +213,7 @@ export class TriageMergeSuggestions extends LitElement {
     }
 
     return html`
-      <h2>${t("mergeSuggestions.title")}</h2>
+      <h2 tabindex="-1">${t("mergeSuggestions.title")}</h2>
       <p class="muted-text">${t("mergeSuggestions.hint")}</p>
       <ul>
         ${repeat(
@@ -220,7 +257,10 @@ export class TriageMergeSuggestions extends LitElement {
           icon=${mdiCallMerge}
           ?loading=${this.#isPending(other, "merge")}
           ${changes(this.#isOff(other, "merge"))}
-          @click=${() => this.#mergeWith(other)}
+          @click=${(event: Event) => {
+            this.#press(event, "h2");
+            void this.#mergeWith(other);
+          }}
           >${t("mergeSuggestions.merge")}</gw-button
         >
         <gw-button
@@ -230,7 +270,10 @@ export class TriageMergeSuggestions extends LitElement {
           icon=${mdiClose}
           ?loading=${this.#isPending(other, "dismiss")}
           ${changes(this.#isOff(other, "dismiss"))}
-          @click=${() => this.#dismissOne(other, at)}
+          @click=${(event: Event) => {
+            this.#press(event, `[data-id="${other.id}"] gw-alert gw-button`);
+            void this.#dismissOne(other, at);
+          }}
           >${t("mergeSuggestions.dismiss")}</gw-button
         >
       </gw-row>
@@ -252,7 +295,14 @@ export class TriageMergeSuggestions extends LitElement {
           icon=${mdiUndo}
           ?loading=${this.#isPending(other, "restore")}
           ${changes(this.#isOff(other, "restore"))}
-          @click=${() => this.#takeBack(other)}
+          @click=${(event: Event) => {
+            // Dismiss is the row's last button
+            this.#press(
+              event,
+              `[data-id="${other.id}"] gw-row gw-button:last-child`,
+            );
+            void this.#takeBack(other);
+          }}
           >${t("mergeSuggestions.undo")}</gw-button
         >
       </gw-alert>
