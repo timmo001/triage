@@ -109,16 +109,32 @@ const decodeJsonLog = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
 );
 
-const jsonFields =
-  /"(logger|component|msg|message|error|err)":"((?:[^"\\]|\\.)*)"/g;
+const jsonFieldsAndBraces =
+  /"(logger|component|msg|message|error|err)":"((?:[^"\\]|\\.)*)"|[{}]/g;
 
 // Redaction can take a quote with what it replaces, leaving a line that isn't
-// JSON any more, so its fields are read one at a time.
+// JSON any more, so its fields are read one at a time. Braces say how deep
+// each one is, so an outer field wins over a nested one of the same name.
 const brokenJsonLog = (line: string) => {
   const log: Record<string, string> = {};
+  const depths: Record<string, number> = {};
+  let depth = 0;
 
-  for (const [, key = "", value = ""] of line.matchAll(jsonFields)) {
-    log[key] ??= value;
+  for (const [found, key = "", value = ""] of line.matchAll(
+    jsonFieldsAndBraces,
+  )) {
+    if (found === "{") {
+      depth++;
+    } else if (found === "}") {
+      depth--;
+    } else if (depth < (depths[key] ?? Infinity)) {
+      log[key] = value;
+      depths[key] = depth;
+    }
+  }
+
+  if ((depths.message ?? Infinity) < (depths.msg ?? Infinity)) {
+    delete log.msg;
   }
 
   return log.msg || log.message || log.error || log.err
@@ -148,6 +164,9 @@ const said = (
     [
       log.error,
       log.err,
+      Predicate.hasProperty(log.error, "message")
+        ? log.error.message
+        : undefined,
       Predicate.hasProperty(log.err, "message") ? log.err.message : undefined,
     ].find(Predicate.isString) ?? "";
 

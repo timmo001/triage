@@ -101,6 +101,22 @@ describe("fingerprint", () => {
 
     expect(fingerprint(error)).toBe("log|bluetoothd|connect failed (<n>)");
     expect(fingerprint({ ...error, host: "desktop" })).toBe(fingerprint(error));
+
+    for (const [message, said] of [
+      [
+        `{"msg":"request failed","error":{"message":"connection refused"}}`,
+        "request failed: connection refused",
+      ],
+      [
+        `{"msg":"request failed","error":{"message":"timeout"}}`,
+        "request failed: timeout",
+      ],
+      // Cut off, so no longer JSON.
+      [`{"request":{"msg":"inner"},"msg":"outer","status":`, "outer"],
+      [`{"request":{"msg":"inner"},"message":"outer","status":`, "outer"],
+    ] as const) {
+      expect(fingerprint({ ...error, message })).toBe(`log|bluetoothd|${said}`);
+    }
   });
 
   test("groups numbered instances of a templated unit", () => {
