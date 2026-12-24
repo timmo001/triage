@@ -71,7 +71,7 @@
         "@tanstack/lit-table": "9.3.7",
         "@tanstack/lit-virtual": "3.16.4",
         "@timmo001/effect-triage": "workspace:*",
-        "@timmo001/groundwork-pwa": "0.104.0",
+        "@timmo001/groundwork-pwa": "0.109.0",
         "@timmo001/groundwork-tokens": "0.104.0",
         "@timmo001/groundwork-ui": "0.104.0",
         "dompurify": "3.5.2",
@@ -422,7 +422,7 @@
 
     "@timmo001/effect-triage-client": ["@timmo001/effect-triage-client@workspace:packages/client"],
 
-    "@timmo001/groundwork-pwa": ["@timmo001/groundwork-pwa@0.104.0", "", { "dependencies": { "@timmo001/groundwork-tokens": "0.104.0", "effect": "4.2.1", "sharp": "0.35.6" }, "peerDependencies": { "vite": "^8.0.0" }, "optionalPeers": ["vite"] }, "sha512-q8bof2QMPfXQ6VHyRqtFZO1UNAs/1AvPfCQ5/zo4XstxhijmRj7LrABjpWoGaUl9F7OBtJKYEBkxovAgsGNvpA=="],
+    "@timmo001/groundwork-pwa": ["@timmo001/groundwork-pwa@0.109.0", "", { "dependencies": { "@timmo001/groundwork-tokens": "0.109.0", "sharp": "0.35.6" }, "peerDependencies": { "effect": "^4.2.1", "vite": "^8.0.0" }, "optionalPeers": ["vite"] }, "sha512-nW986/oUp/PDkLu30ir/h2TlJcwK5OMYXXACAJwGnj+lk6eD7NTPh3YYCfZLJ3Q7hWAD7Tlq89B/5oV7dZ6y5A=="],
 
     "@timmo001/groundwork-tokens": ["@timmo001/groundwork-tokens@0.104.0", "", { "dependencies": { "@effect/platform-node": "4.2.1", "@types/culori": "4.0.1", "culori": "4.0.2", "effect": "4.2.1" }, "bin": { "groundwork-tokens": "src/bin.ts" } }, "sha512-9LbsGVXjAu23Sg8+YeaWYWqTtL4HbLOYoROynWHsCNCsZn19pnbuJwuNSHTzn1IPjyGpJPzehw/3Ymxw11e0ig=="],
 
@@ -976,7 +976,7 @@
 
     "@opencode/util/effect": ["effect@4.1.0", "", {}, "sha512-lGx2MJJyrXA8RZb2UpQ/0Nkb5Utaimby7oD92+18noBxLPE85IFOvptdzau8dvcxAOwfwHo9iqapbKeFzqQM/Q=="],
 
-    "@timmo001/groundwork-pwa/effect": ["effect@4.2.1", "", {}, "sha512-8iAVVp7ERkoZ/UnvdLryTMv84qJZTdcBHDJgKuPWsfZNrIvcE+otuWtFeEXvobvCmJqoJ++V18Va7ZjNbF2+xw=="],
+    "@timmo001/groundwork-pwa/@timmo001/groundwork-tokens": ["@timmo001/groundwork-tokens@0.109.0", "", { "dependencies": { "@types/culori": "4.0.1", "culori": "4.0.2" }, "peerDependencies": { "@effect/platform-node": "^4.2.1", "effect": "^4.2.1" }, "bin": { "groundwork-tokens": "src/bin.ts" } }, "sha512-EI/KwUcBQ6zjcygiPwNoRWPj9R/y9/yBVmFjmlASnGdRsswmmdZVhulMk1OrTkIrAhntquvOsbMOe6v/vumO6Q=="],
 
     "@timmo001/groundwork-tokens/effect": ["effect@4.2.1", "", {}, "sha512-8iAVVp7ERkoZ/UnvdLryTMv84qJZTdcBHDJgKuPWsfZNrIvcE+otuWtFeEXvobvCmJqoJ++V18Va7ZjNbF2+xw=="],
 
