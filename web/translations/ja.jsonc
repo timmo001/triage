@@ -177,6 +177,38 @@
   "selection.group": "読み込んだ{group}の問題をすべて選択",
   "selection.issue": "{title} を選択",
 
+  "delete.action": "削除",
+  "delete.issue": "問題を削除",
+  "delete.issueConfirm": "この問題と {events}を削除しますか？メモ、判定、ラベル、修正案も削除されます。元に戻せません。",
+  "delete.selectedConfirm": "「{title}」と {events}を削除しますか？メモ、判定、ラベル、修正案も削除されます。元に戻せません。",
+  "delete.issuesConfirm": {
+    "other": "{count} 件の問題を、すべてのイベント、メモ、判定、ラベル、修正案とともに削除しますか？元に戻せません。"
+  },
+  "delete.merged": "この問題に統合されたものもすべて削除され、そのリンクは使えなくなります。",
+  "delete.issuesMerged": "これらの問題に統合されたものもすべて削除され、そのリンクは使えなくなります。",
+  "delete.again": "再び発生した場合は、新しい問題になります。",
+  "delete.issuesAgain": "再び発生したものは、新しい問題になります。",
+  "delete.hostEventsNamed": "{host} のイベントを削除",
+  "delete.hostEventsConfirm": {
+    "other": "{host} のイベント {count} 件をすべて削除しますか？問題の件数と日時は再計算されます。元に戻せません。"
+  },
+  "delete.hostEventsConfirmLast": {
+    "other": "{host} のイベント {count} 件をすべて削除しますか？この問題のイベントはこれで全部なので、問題もメモ、判定、ラベル、修正案とともに削除されます。元に戻せません。"
+  },
+  "delete.event": "イベントを削除",
+  "delete.eventConfirm": "{host} のこのイベント（{time}）を削除しますか？元に戻せません。",
+  "delete.eventLast": "この問題の唯一のイベントなので、問題もメモ、判定、ラベル、修正案とともに削除されます。",
+  "delete.suggestions": "削除するイベントに基づく修正案も削除されます。",
+  "delete.backups": "サーバーに保存されたバックアップには、削除する内容が残ります。",
+  "delete.seeBackups": "バックアップを見る",
+  "delete.progress": "{total} 件中 {done} 件目を削除中…",
+  "delete.partial": "{total} 件中 {done} 件を削除しました。{failed} 件は削除できませんでした。",
+  "delete.issueDone": "問題を削除しました",
+  "delete.issueGone": "この問題はすでに削除されています。",
+  "delete.issueRedirected": "この問題は別の問題に統合されたため、何も削除されませんでした。",
+  "delete.eventGone": "このイベントはすでに削除されています。",
+  "delete.hostGone": "それらのイベントはすでに削除されています。",
+
   // An issue's page.
   "issue.back": "すべての問題",
   "issue.loading": "問題を読み込み中",

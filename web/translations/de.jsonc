@@ -180,6 +180,41 @@
   "selection.group": "Alle geladenen Probleme in {group} auswählen",
   "selection.issue": "{title} auswählen",
 
+  "delete.action": "Löschen",
+  "delete.issue": "Problem löschen",
+  "delete.issueConfirm": "Dieses Problem und {events} löschen? Notizen, Entscheidungen, Bewertung und vorgeschlagene Lösungen werden entfernt. Das lässt sich nicht rückgängig machen.",
+  "delete.selectedConfirm": "„{title}“ und {events} löschen? Notizen, Entscheidungen, Bewertung und vorgeschlagene Lösungen werden entfernt. Das lässt sich nicht rückgängig machen.",
+  "delete.issuesConfirm": {
+    "one": "{count} Problem mit allen Ereignissen, Notizen, Entscheidungen, Bewertungen und vorgeschlagenen Lösungen löschen? Das lässt sich nicht rückgängig machen.",
+    "other": "{count} Probleme mit allen Ereignissen, Notizen, Entscheidungen, Bewertungen und vorgeschlagenen Lösungen löschen? Das lässt sich nicht rückgängig machen."
+  },
+  "delete.merged": "Alles, was darin zusammengeführt wurde, wird ebenfalls gelöscht, und Links darauf funktionieren nicht mehr.",
+  "delete.issuesMerged": "Alles, was darin zusammengeführt wurde, wird ebenfalls gelöscht, und Links darauf funktionieren nicht mehr.",
+  "delete.again": "Tritt es erneut auf, erscheint es als neues Problem.",
+  "delete.issuesAgain": "Was erneut auftritt, erscheint als neues Problem.",
+  "delete.hostEventsNamed": "Ereignisse von {host} löschen",
+  "delete.hostEventsConfirm": {
+    "one": "{count} Ereignis von {host} löschen? Anzahl und Zeiten des Problems werden neu berechnet. Das lässt sich nicht rückgängig machen.",
+    "other": "Alle {count} Ereignisse von {host} löschen? Anzahl und Zeiten des Problems werden neu berechnet. Das lässt sich nicht rückgängig machen."
+  },
+  "delete.hostEventsConfirmLast": {
+    "one": "{count} Ereignis von {host} löschen? Es ist das einzige Ereignis des Problems, daher wird auch das Problem mit Notizen, Entscheidungen, Bewertung und vorgeschlagenen Lösungen gelöscht. Das lässt sich nicht rückgängig machen.",
+    "other": "Alle {count} Ereignisse von {host} löschen? Mehr hat das Problem nicht, daher wird auch das Problem mit Notizen, Entscheidungen, Bewertung und vorgeschlagenen Lösungen gelöscht. Das lässt sich nicht rückgängig machen."
+  },
+  "delete.event": "Ereignis löschen",
+  "delete.eventConfirm": "Dieses Ereignis von {host} ({time}) löschen? Das lässt sich nicht rückgängig machen.",
+  "delete.eventLast": "Es ist das einzige Ereignis des Problems, daher wird auch das Problem mit Notizen, Entscheidungen, Bewertung und vorgeschlagenen Lösungen gelöscht.",
+  "delete.suggestions": "Vorgeschlagene Lösungen, die auf gelöschten Ereignissen beruhen, werden ebenfalls gelöscht.",
+  "delete.backups": "Sicherungen auf dem Server enthalten weiterhin, was du löschst.",
+  "delete.seeBackups": "Sicherungen ansehen",
+  "delete.progress": "Lösche {done} von {total} …",
+  "delete.partial": "{done} von {total} gelöscht. {failed} konnten nicht gelöscht werden.",
+  "delete.issueDone": "Problem gelöscht",
+  "delete.issueGone": "Dieses Problem wurde bereits gelöscht.",
+  "delete.issueRedirected": "Dieses Problem wurde inzwischen in ein anderes zusammengeführt, daher wurde nichts gelöscht.",
+  "delete.eventGone": "Dieses Ereignis wurde bereits gelöscht.",
+  "delete.hostGone": "Diese Ereignisse wurden bereits gelöscht.",
+
   // An issue's page.
   "issue.back": "Alle Probleme",
   "issue.loading": "Problem wird geladen",

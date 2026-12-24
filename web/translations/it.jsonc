@@ -189,6 +189,44 @@
   "selection.group": "Seleziona tutti i problemi caricati in {group}",
   "selection.issue": "Seleziona {title}",
 
+  "delete.action": "Elimina",
+  "delete.issue": "Elimina problema",
+  "delete.issueConfirm": "Eliminare questo problema e i suoi {events}? Note, decisioni, etichetta e correzioni suggerite verranno rimosse. L'operazione è irreversibile.",
+  "delete.selectedConfirm": "Eliminare «{title}» e i suoi {events}? Note, decisioni, etichetta e correzioni suggerite verranno rimosse. L'operazione è irreversibile.",
+  "delete.issuesConfirm": {
+    "one": "Eliminare {count} problema con tutti i suoi eventi, note, decisioni, etichette e correzioni suggerite? L'operazione è irreversibile.",
+    "many": "Eliminare {count} problemi con tutti i loro eventi, note, decisioni, etichette e correzioni suggerite? L'operazione è irreversibile.",
+    "other": "Eliminare {count} problemi con tutti i loro eventi, note, decisioni, etichette e correzioni suggerite? L'operazione è irreversibile."
+  },
+  "delete.merged": "Viene eliminato anche tutto ciò che vi è stato unito, e i relativi link smettono di funzionare.",
+  "delete.issuesMerged": "Viene eliminato anche tutto ciò che vi è stato unito, e i relativi link smettono di funzionare.",
+  "delete.again": "Se si ripresenta, tornerà come nuovo problema.",
+  "delete.issuesAgain": "Quelli che si ripresentano torneranno come nuovi problemi.",
+  "delete.hostEventsNamed": "Elimina gli eventi di {host}",
+  "delete.hostEventsConfirm": {
+    "one": "Eliminare {count} evento di {host}? Il conteggio e le date del problema vengono ricalcolati. L'operazione è irreversibile.",
+    "many": "Eliminare tutti i {count} eventi di {host}? Il conteggio e le date del problema vengono ricalcolati. L'operazione è irreversibile.",
+    "other": "Eliminare tutti i {count} eventi di {host}? Il conteggio e le date del problema vengono ricalcolati. L'operazione è irreversibile."
+  },
+  "delete.hostEventsConfirmLast": {
+    "one": "Eliminare {count} evento di {host}? È l'unico evento del problema, quindi viene eliminato anche il problema, con note, decisioni, etichetta e correzioni suggerite. L'operazione è irreversibile.",
+    "many": "Eliminare tutti i {count} eventi di {host}? Sono tutti quelli del problema, quindi viene eliminato anche il problema, con note, decisioni, etichetta e correzioni suggerite. L'operazione è irreversibile.",
+    "other": "Eliminare tutti i {count} eventi di {host}? Sono tutti quelli del problema, quindi viene eliminato anche il problema, con note, decisioni, etichetta e correzioni suggerite. L'operazione è irreversibile."
+  },
+  "delete.event": "Elimina evento",
+  "delete.eventConfirm": "Eliminare questo evento di {host} ({time})? L'operazione è irreversibile.",
+  "delete.eventLast": "È l'unico evento del problema, quindi viene eliminato anche il problema, con note, decisioni, etichetta e correzioni suggerite.",
+  "delete.suggestions": "Vengono eliminate anche le correzioni suggerite basate sugli eventi eliminati.",
+  "delete.backups": "I backup conservati sul server contengono ancora ciò che elimini.",
+  "delete.seeBackups": "Vedi i backup",
+  "delete.progress": "Eliminazione {done} di {total}…",
+  "delete.partial": "Eliminati {done} di {total}. Impossibile eliminarne {failed}.",
+  "delete.issueDone": "Problema eliminato",
+  "delete.issueGone": "Questo problema era già stato eliminato.",
+  "delete.issueRedirected": "Nel frattempo questo problema è stato unito a un altro, quindi non è stato eliminato nulla.",
+  "delete.eventGone": "Questo evento era già stato eliminato.",
+  "delete.hostGone": "Quegli eventi erano già stati eliminati.",
+
   // An issue's page.
   "issue.back": "Tutti i problemi",
   "issue.loading": "Caricamento del problema",

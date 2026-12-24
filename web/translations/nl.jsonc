@@ -183,6 +183,41 @@
   "selection.group": "Alle geladen problemen in {group} selecteren",
   "selection.issue": "{title} selecteren",
 
+  "delete.action": "Verwijderen",
+  "delete.issue": "Probleem verwijderen",
+  "delete.issueConfirm": "Dit probleem en de {events} verwijderen? De notities, beslissingen, het label en voorgestelde oplossingen worden verwijderd. Dit kan niet ongedaan worden gemaakt.",
+  "delete.selectedConfirm": "‘{title}’ en de {events} verwijderen? De notities, beslissingen, het label en voorgestelde oplossingen worden verwijderd. Dit kan niet ongedaan worden gemaakt.",
+  "delete.issuesConfirm": {
+    "one": "{count} probleem met alle gebeurtenissen, notities, beslissingen, labels en voorgestelde oplossingen verwijderen? Dit kan niet ongedaan worden gemaakt.",
+    "other": "{count} problemen met alle gebeurtenissen, notities, beslissingen, labels en voorgestelde oplossingen verwijderen? Dit kan niet ongedaan worden gemaakt."
+  },
+  "delete.merged": "Alles wat erin is samengevoegd, wordt ook verwijderd, en links ernaartoe werken niet meer.",
+  "delete.issuesMerged": "Alles wat erin is samengevoegd, wordt ook verwijderd, en links ernaartoe werken niet meer.",
+  "delete.again": "Als het opnieuw gebeurt, komt het terug als nieuw probleem.",
+  "delete.issuesAgain": "Wat opnieuw gebeurt, komt terug als nieuw probleem.",
+  "delete.hostEventsNamed": "Gebeurtenissen van {host} verwijderen",
+  "delete.hostEventsConfirm": {
+    "one": "{count} gebeurtenis van {host} verwijderen? Het aantal en de tijden van het probleem worden opnieuw berekend. Dit kan niet ongedaan worden gemaakt.",
+    "other": "Alle {count} gebeurtenissen van {host} verwijderen? Het aantal en de tijden van het probleem worden opnieuw berekend. Dit kan niet ongedaan worden gemaakt."
+  },
+  "delete.hostEventsConfirmLast": {
+    "one": "{count} gebeurtenis van {host} verwijderen? Het is de enige gebeurtenis van het probleem, dus het probleem wordt ook verwijderd, met de notities, beslissingen, het label en voorgestelde oplossingen. Dit kan niet ongedaan worden gemaakt.",
+    "other": "Alle {count} gebeurtenissen van {host} verwijderen? Meer heeft het probleem er niet, dus het probleem wordt ook verwijderd, met de notities, beslissingen, het label en voorgestelde oplossingen. Dit kan niet ongedaan worden gemaakt."
+  },
+  "delete.event": "Gebeurtenis verwijderen",
+  "delete.eventConfirm": "Deze gebeurtenis van {host} ({time}) verwijderen? Dit kan niet ongedaan worden gemaakt.",
+  "delete.eventLast": "Het is de enige gebeurtenis van het probleem, dus het probleem wordt ook verwijderd, met de notities, beslissingen, het label en voorgestelde oplossingen.",
+  "delete.suggestions": "Voorgestelde oplossingen die op verwijderde gebeurtenissen zijn gebaseerd, worden ook verwijderd.",
+  "delete.backups": "Back-ups op de server bevatten nog steeds wat je verwijdert.",
+  "delete.seeBackups": "Back-ups bekijken",
+  "delete.progress": "{done} van {total} verwijderen…",
+  "delete.partial": "{done} van {total} verwijderd. {failed} konden niet worden verwijderd.",
+  "delete.issueDone": "Probleem verwijderd",
+  "delete.issueGone": "Dit probleem was al verwijderd.",
+  "delete.issueRedirected": "Dit probleem is intussen in een ander samengevoegd, dus er is niets verwijderd.",
+  "delete.eventGone": "Deze gebeurtenis was al verwijderd.",
+  "delete.hostGone": "Die gebeurtenissen waren al verwijderd.",
+
   // An issue's page.
   "issue.back": "Alle problemen",
   "issue.loading": "Probleem laden",

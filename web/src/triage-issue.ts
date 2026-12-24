@@ -16,6 +16,7 @@ import {
   mdiClockOutline,
   mdiCogOutline,
   mdiContentCopy,
+  mdiDeleteOutline,
   mdiExitToApp,
   mdiFileCogOutline,
   mdiHistory,
@@ -38,22 +39,40 @@ import { WindowVirtualizerController } from "@tanstack/lit-virtual";
 import DOMPurify from "dompurify";
 import { Effect, Exit, Option, Predicate } from "effect";
 import { type Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
-import { css, html, LitElement, nothing, type TemplateResult } from "lit";
+import {
+  css,
+  html,
+  LitElement,
+  nothing,
+  type PropertyValues,
+  type TemplateResult,
+} from "lit";
 import { customElement, property, query, state } from "lit/decorators.js";
 import { ref } from "lit/directives/ref.js";
 import { repeat } from "lit/directives/repeat.js";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
 import { marked } from "marked";
+import { toast } from "@timmo001/groundwork-ui/gw-toast.ts";
 import { AtomController, registry } from "./AtomController.js";
 import { parts, t } from "./i18n.js";
 import { shared } from "./styles.js";
+import {
+  type Confirmation,
+  stoppedBy,
+  type TriageDelete,
+} from "./triage-delete.js";
+import "@timmo001/groundwork-ui/define/gw-divider.ts";
 import "@timmo001/groundwork-ui/define/gw-skeleton.ts";
+import "@timmo001/groundwork-ui/define/layout.ts";
 import {
   addNote,
   homeHref,
   issue,
   issueEvents,
   issueHref,
+  navigate,
+  removeEvents,
+  removeIssues,
   setLabel,
   setStatus,
   tokenValues,
@@ -71,6 +90,7 @@ import {
   renderError,
   renderLoadMoreFailed,
   requestValues,
+  run,
   severityLabel,
   shown,
   shownPlain,
@@ -138,6 +158,14 @@ const causeTitle = (cause: string) =>
 /** The text for `count` events, such as "3 events". */
 const eventCount = (count: number) => t("events", { count });
 
+/** The warning that merged issues go too, for an issue that has any. */
+const merged = (review: Api.IssueReview) =>
+  review.fingerprints.length > 1 ? [t("delete.merged")] : [];
+
+/** The warning that suggested fixes can go with the events they quote. */
+const quoted = (review: Api.IssueReview) =>
+  review.suggestions.length > 0 ? [t("delete.suggestions")] : [];
+
 /** What to paste into an agent so it reads the issue through triage's MCP server. */
 const agentMessage = (issue: Issue.Issue) =>
   `Triage issue ${issue.id}, ${issue.title}: ${location.href}\n\nRead it, its notes and all its events with the triage MCP server's get_issue and get_issue_events tools, and see how similar issues were fixed with find_similar_issues. Once it's fixed on every host it happened on, ask me whether to resolve it with set_issue_status, with a note on what fixed it.`;
@@ -184,7 +212,18 @@ export class TriageIssue extends LitElement {
         margin: 0;
         padding: 0;
         display: grid;
-        gap: var(--triage-space-1);
+        /* Room for each delete button's hit area, clear of the next */
+        gap: max(var(--triage-space-1), calc(var(--gw-target-min) - 2rem));
+      }
+
+      .hosts li {
+        display: flex;
+        align-items: center;
+        gap: var(--triage-space-2);
+      }
+
+      .hosts li > span {
+        min-width: 0;
       }
 
       .hosts .muted-text {
@@ -224,8 +263,15 @@ export class TriageIssue extends LitElement {
         margin-bottom: var(--triage-space-8);
       }
 
-      .actions.status {
+      .status {
         margin-bottom: var(--triage-space-3);
+      }
+
+      /* Delete wraps onto its own line, where the divider would dangle */
+      @media (max-width: 29.99rem) {
+        .status gw-divider {
+          display: none;
+        }
       }
 
       .note-input {
@@ -486,6 +532,19 @@ export class TriageIssue extends LitElement {
         }
       }
 
+      .event-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--triage-space-2);
+      }
+
+      /* In the card's corner, without making the row any taller */
+      .event-head gw-button {
+        margin-block: calc(-1 * var(--triage-space-1-5));
+        margin-inline-end: calc(-1 * var(--triage-space-2));
+      }
+
       .event-severity {
         display: flex;
         align-items: center;
@@ -577,6 +636,8 @@ export class TriageIssue extends LitElement {
 
   readonly #unmerge = new AtomController(this, () => unmergeIssue);
 
+  @query("triage-delete") accessor confirm: TriageDelete | null = null;
+
   readonly #events = new AtomController(this, () => issueEvents(this.issueId));
 
   // Redraws once the values behind redaction tokens arrive.
@@ -618,7 +679,11 @@ export class TriageIssue extends LitElement {
               ${ago(value.issue.lastSeen)}
             </dd>
             <dt>${t("issue.hosts")}</dt>
-            <dd>${renderHosts(value.hosts)}</dd>
+            <dd>
+              ${renderHosts(value.hosts, (event, host) =>
+                this.#ask(event, this.#hostDeletion(value, host)),
+              )}
+            </dd>
           </dl>
           <textarea
             class="note-input"
@@ -632,24 +697,40 @@ export class TriageIssue extends LitElement {
               }
             }}
           ></textarea>
-          <div class="actions status">
+          <gw-row class="status">
             ${actions[value.issue.state].map(
               ([label, status, path]) => html`
-                <button
+                <gw-button
+                  size="small"
+                  variant="neutral"
+                  appearance="outlined"
+                  icon=${path}
                   ?disabled=${this.#setStatus.value.waiting}
                   @click=${() => this.#changeStatus(value.issue.id, status)}
+                  >${label}</gw-button
                 >
-                  ${icon(path)} ${label}
-                </button>
               `,
             )}
-            <button
+            <gw-button
+              size="small"
+              variant="neutral"
+              appearance="outlined"
+              icon=${mdiNoteTextOutline}
               ?disabled=${this.note.trim() === "" || this.#addNote.value.waiting}
               @click=${() => this.#saveNote(value.issue.id)}
+              >${t("notes.add")}</gw-button
             >
-              ${icon(mdiNoteTextOutline)} ${t("notes.add")}
-            </button>
-          </div>
+            <gw-divider orientation="vertical"></gw-divider>
+            <gw-button
+              size="small"
+              variant="danger"
+              appearance="outlined"
+              icon=${mdiDeleteOutline}
+              @click=${(event: MouseEvent) =>
+                this.#ask(event, this.#issueDeletion(value))}
+              >${t("delete.issue")}</gw-button
+            >
+          </gw-row>
           <div
             class="agent"
             role="button"
@@ -711,7 +792,129 @@ export class TriageIssue extends LitElement {
           ${this.#renderEvents()}
         `,
       })}
+      <triage-delete></triage-delete>
     `;
+  }
+
+  override willUpdate(changedProperties: PropertyValues<this>) {
+    // A confirmation asked on one issue doesn't follow to the next
+    if (changedProperties.has("issueId")) {
+      this.confirm?.close();
+    }
+  }
+
+  #ask(event: MouseEvent, confirmation: Confirmation) {
+    if (event.currentTarget instanceof Element) {
+      void this.confirm?.ask(event.currentTarget, confirmation);
+    }
+  }
+
+  /** Back to the list once the issue has gone, if it's still being shown. */
+  #leave(page: string) {
+    if (this.isConnected && this.issueId === page) {
+      navigate(homeHref, { replace: true });
+    }
+
+    toast(t("delete.issueDone"), { key: "delete" });
+  }
+
+  #issueDeletion(review: Api.IssueReview) {
+    const page = this.issueId;
+    const { id, count } = review.issue;
+
+    const confirmation: Confirmation = {
+      text: [
+        t("delete.issueConfirm", { events: eventCount(count) }),
+        ...merged(review),
+        t("delete.again"),
+      ],
+      run: async () => {
+        registry.set(removeIssues, { ids: [id], onDone: () => {} });
+
+        const exit = await run(removeIssues);
+
+        const result = Exit.isSuccess(exit)
+          ? exit.value[0]
+          : Exit.failCause(exit.cause);
+
+        if (result !== undefined && Exit.isFailure(result)) {
+          return stoppedBy(result.cause, confirmation);
+        }
+
+        this.#leave(page);
+
+        return undefined;
+      },
+    };
+
+    return confirmation;
+  }
+
+  #hostDeletion(review: Api.IssueReview, { host, count }: Api.HostCount) {
+    const last = review.hosts.length === 1;
+
+    const confirmation: Confirmation = {
+      text: [
+        t(last ? "delete.hostEventsConfirmLast" : "delete.hostEventsConfirm", {
+          count,
+          host,
+        }),
+        ...(last ? [...merged(review), t("delete.again")] : quoted(review)),
+      ],
+      run: () =>
+        this.#deleteEvents({ id: review.issue.id, host }, confirmation),
+    };
+
+    return confirmation;
+  }
+
+  #eventDeletion(review: Api.IssueReview, event: Event.Event) {
+    const confirmation: Confirmation = {
+      text: [
+        t("delete.eventConfirm", {
+          host: event.host,
+          time: formatTime(event.timestamp),
+        }),
+        ...(review.issue.count === 1
+          ? [t("delete.eventLast"), ...merged(review), t("delete.again")]
+          : quoted(review)),
+      ],
+      run: () =>
+        this.#deleteEvents(
+          { id: review.issue.id, host: event.host, eventId: event.id },
+          confirmation,
+        ),
+    };
+
+    return confirmation;
+  }
+
+  async #deleteEvents(
+    input: {
+      readonly id: string;
+      readonly host: string;
+      readonly eventId?: string;
+    },
+    confirmation: Confirmation,
+  ) {
+    const page = this.issueId;
+
+    registry.set(removeEvents, input);
+
+    const exit = await run(removeEvents);
+
+    if (Exit.isSuccess(exit) && exit.value.issueDeleted) {
+      this.#leave(page);
+
+      return undefined;
+    }
+
+    // The events are paged, so they don't refresh with the issue
+    registry.refresh(issueEvents(page));
+
+    return Exit.isSuccess(exit)
+      ? undefined
+      : stoppedBy(exit.cause, confirmation);
   }
 
   #renderFingerprints(review: Api.IssueReview) {
@@ -747,15 +950,23 @@ export class TriageIssue extends LitElement {
       onInitial: () => renderEventSkeletons(3),
       onError: (error) =>
         Predicate.isTagged(error, "NoSuchElementError")
-          ? renderEmpty(mdiCheckCircleOutline, t("issue.noEvents"))
+          ? this.#renderNoEvents()
           : this.#renderEventsFailure(renderError(error)),
       onDefect: () => this.#renderEventsFailure(renderDefect()),
       onSuccess: ({ value }) =>
-        this.#renderEventList(
-          value.items,
-          value.done ? this.#renderExpired() : renderEventSkeletons(2),
-        ),
+        value.done && value.items.length === 0
+          ? this.#renderNoEvents()
+          : this.#renderEventList(
+              value.items,
+              value.done ? this.#renderExpired() : renderEventSkeletons(2),
+            ),
     });
+  }
+
+  /** No events are stored, though older, expired ones may still count. */
+  #renderNoEvents() {
+    return html`${renderEmpty(mdiCheckCircleOutline, t("issue.noEvents"))}
+    ${this.#renderExpired()}`;
   }
 
   /** Under the last stored event, how many older ones expired. */
@@ -800,7 +1011,11 @@ export class TriageIssue extends LitElement {
     virtualizer.setOptions({
       ...virtualizer.options,
       count: events.length,
-      getItemKey: (index) => events[index]?.id ?? index,
+      getItemKey: (index) => {
+        const event = events[index];
+
+        return event === undefined ? index : `${event.host}:${event.id}`;
+      },
       gap: list === null ? 0 : Number.parseFloat(getComputedStyle(list).rowGap),
       scrollMargin:
         list === null ? 0 : list.getBoundingClientRect().top + window.scrollY,
@@ -830,7 +1045,16 @@ export class TriageIssue extends LitElement {
                       }
                     })}
                   >
-                    ${renderEvent(event, this.#tokenValues.value)}
+                    ${renderEvent(event, this.#tokenValues.value, (click) => {
+                      const review = AsyncResult.getOrElse(
+                        this.#detail.value,
+                        () => undefined,
+                      );
+
+                      if (review !== undefined) {
+                        this.#ask(click, this.#eventDeletion(review, event));
+                      }
+                    })}
                   </li>
                 `;
           },
@@ -1211,23 +1435,37 @@ const renderWarnings = (
   </ul>
 `;
 
-const renderHosts = (hosts: ReadonlyArray<Api.HostCount>) => html`
+const renderHosts = (
+  hosts: ReadonlyArray<Api.HostCount>,
+  onDelete: (event: MouseEvent, host: Api.HostCount) => void,
+) => html`
   <ul class="hosts">
     ${hosts.map(
       (host) => html`
         <li>
-          <strong>${host.host}</strong>
-          <span class="muted-text">
-            ${parts("issue.hostSeen", {
-              events: eventCount(host.count),
-              first: html`<span title=${formatTime(host.firstSeen)}
-                >${ago(host.firstSeen)}</span
-              >`,
-              last: html`<span title=${formatTime(host.lastSeen)}
-                >${ago(host.lastSeen)}</span
-              >`,
-            })}
+          <span>
+            <strong>${host.host}</strong>
+            <span class="muted-text">
+              ${parts("issue.hostSeen", {
+                events: eventCount(host.count),
+                first: html`<span title=${formatTime(host.firstSeen)}
+                  >${ago(host.firstSeen)}</span
+                >`,
+                last: html`<span title=${formatTime(host.lastSeen)}
+                  >${ago(host.lastSeen)}</span
+                >`,
+              })}
+            </span>
           </span>
+          <gw-button
+            size="small"
+            variant="danger"
+            appearance="plain"
+            labels="hide"
+            icon=${mdiDeleteOutline}
+            @click=${(event: MouseEvent) => onDelete(event, host)}
+            >${t("delete.hostEventsNamed", { host: host.host })}</gw-button
+          >
         </li>
       `,
     )}
@@ -1429,9 +1667,24 @@ const renderIssueSkeleton = () => html`
   ${renderEventSkeletons(3)}
 `;
 
-const renderEvent = (event: Event.Event, values: TokenValues) => html`
-  <div class="event-severity severity ${event.severity}">
-    ${icon(severityIcons[event.severity])} ${t(`level.${event.severity}`)}
+const renderEvent = (
+  event: Event.Event,
+  values: TokenValues,
+  onDelete: (click: MouseEvent) => void,
+) => html`
+  <div class="event-head">
+    <div class="event-severity severity ${event.severity}">
+      ${icon(severityIcons[event.severity])} ${t(`level.${event.severity}`)}
+    </div>
+    <gw-button
+      size="small"
+      variant="danger"
+      appearance="plain"
+      labels="hide"
+      icon=${mdiDeleteOutline}
+      @click=${onDelete}
+      >${t("delete.event")}</gw-button
+    >
   </div>
   <pre class="event-message">${shown(event.message, values)}</pre>
   <time class="event-time" title=${formatTime(event.timestamp)}

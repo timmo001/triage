@@ -228,6 +228,53 @@ export const bulkAction = TriageApi.runtime.fn(
     ).pipe(asDefects, Effect.ensuring(Reactivity.invalidate(issuesKey))),
 );
 
+/**
+ * Delete issues for good, then refresh everything showing them. Each one's
+ * outcome comes back in order, so one failing doesn't stop the rest.
+ */
+export const removeIssues = TriageApi.runtime
+  .fn(
+    (input: {
+      readonly ids: ReadonlyArray<string>;
+      readonly onDone: () => void;
+    }) =>
+      TriageApi.use((client) =>
+        Effect.forEach(
+          input.ids,
+          (id) =>
+            client.issues.remove({ params: { id } }).pipe(
+              asDefects,
+              Effect.exit,
+              Effect.tap(() => Effect.sync(input.onDone)),
+            ),
+          { concurrency: 4 },
+        ),
+      ).pipe(Effect.ensuring(Reactivity.invalidate(issuesKey))),
+  )
+  .pipe(Atom.keepAlive);
+
+/** Delete one of an issue's events, or without `eventId` all from a host. */
+export const removeEvents = TriageApi.runtime
+  .fn(
+    (input: {
+      readonly id: string;
+      readonly host: string;
+      readonly eventId?: string;
+    }) =>
+      TriageApi.use((client) =>
+        Effect.gen(function* () {
+          const { id, host, eventId } = input;
+
+          return eventId === undefined
+            ? yield* client.issues.removeHostEvents({ params: { id, host } })
+            : yield* client.issues.removeEvent({
+                params: { id, host, eventId },
+              });
+        }),
+      ).pipe(asDefects, Effect.ensuring(Reactivity.invalidate(issuesKey))),
+  )
+  .pipe(Atom.keepAlive);
+
 /** How many issues the command menu finds, the latest seen first. */
 const searchSize = 500;
 
@@ -427,6 +474,26 @@ const appLink = (event: MouseEvent) => {
 };
 
 /**
+ * Shows a page of the UI, as following one of its links would. `replace`
+ * leaves no way back to the current one, such as a deleted issue.
+ */
+export const navigate = (
+  href: string,
+  options?: { readonly replace?: boolean },
+) => {
+  const url = new URL(href, document.baseURI).href;
+
+  if (options?.replace === true) {
+    history.replaceState(null, "", url);
+  } else if (url !== location.href) {
+    history.pushState(null, "", url);
+  }
+
+  window.scrollTo(0, 0);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+};
+
+/**
  * The page to show, from the URL's path. Links within the UI change the path
  * without reloading, and the back and forward buttons follow it.
  */
@@ -443,9 +510,7 @@ export const route = Atom.readable((get) => {
     event.preventDefault();
 
     if (link.href !== location.href) {
-      history.pushState(null, "", link.href);
-      window.scrollTo(0, 0);
-      update();
+      navigate(link.href);
     }
   };
 

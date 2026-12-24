@@ -197,6 +197,47 @@
   "selection.group": "Zaznacz wszystkie wczytane problemy w grupie {group}",
   "selection.issue": "Zaznacz {title}",
 
+  "delete.action": "Usuń",
+  "delete.issue": "Usuń problem",
+  "delete.issueConfirm": "Usunąć ten problem i jego {events}? Jego notatki, decyzje, etykieta i proponowane poprawki zostaną usunięte. Tej operacji nie można cofnąć.",
+  "delete.selectedConfirm": "Usunąć „{title}” i jego {events}? Jego notatki, decyzje, etykieta i proponowane poprawki zostaną usunięte. Tej operacji nie można cofnąć.",
+  "delete.issuesConfirm": {
+    "one": "Usunąć {count} problem ze wszystkimi zdarzeniami, notatkami, decyzjami, etykietami i proponowanymi poprawkami? Tej operacji nie można cofnąć.",
+    "few": "Usunąć {count} problemy ze wszystkimi zdarzeniami, notatkami, decyzjami, etykietami i proponowanymi poprawkami? Tej operacji nie można cofnąć.",
+    "many": "Usunąć {count} problemów ze wszystkimi zdarzeniami, notatkami, decyzjami, etykietami i proponowanymi poprawkami? Tej operacji nie można cofnąć.",
+    "other": "Usunąć {count} problemu ze wszystkimi zdarzeniami, notatkami, decyzjami, etykietami i proponowanymi poprawkami? Tej operacji nie można cofnąć."
+  },
+  "delete.merged": "Wszystko, co z nim scalono, też zostanie usunięte, a prowadzące do tego linki przestaną działać.",
+  "delete.issuesMerged": "Wszystko, co z nimi scalono, też zostanie usunięte, a prowadzące do tego linki przestaną działać.",
+  "delete.again": "Jeśli wystąpi ponownie, wróci jako nowy problem.",
+  "delete.issuesAgain": "Te, które wystąpią ponownie, wrócą jako nowe problemy.",
+  "delete.hostEventsNamed": "Usuń zdarzenia z hosta {host}",
+  "delete.hostEventsConfirm": {
+    "one": "Usunąć {count} zdarzenie z hosta {host}? Liczba i czasy problemu zostaną przeliczone. Tej operacji nie można cofnąć.",
+    "few": "Usunąć wszystkie {count} zdarzenia z hosta {host}? Liczba i czasy problemu zostaną przeliczone. Tej operacji nie można cofnąć.",
+    "many": "Usunąć wszystkie {count} zdarzeń z hosta {host}? Liczba i czasy problemu zostaną przeliczone. Tej operacji nie można cofnąć.",
+    "other": "Usunąć wszystkie {count} zdarzenia z hosta {host}? Liczba i czasy problemu zostaną przeliczone. Tej operacji nie można cofnąć."
+  },
+  "delete.hostEventsConfirmLast": {
+    "one": "Usunąć {count} zdarzenie z hosta {host}? To jedyne zdarzenie problemu, więc problem też zostanie usunięty, z notatkami, decyzjami, etykietą i proponowanymi poprawkami. Tej operacji nie można cofnąć.",
+    "few": "Usunąć wszystkie {count} zdarzenia z hosta {host}? To wszystkie zdarzenia problemu, więc problem też zostanie usunięty, z notatkami, decyzjami, etykietą i proponowanymi poprawkami. Tej operacji nie można cofnąć.",
+    "many": "Usunąć wszystkie {count} zdarzeń z hosta {host}? To wszystkie zdarzenia problemu, więc problem też zostanie usunięty, z notatkami, decyzjami, etykietą i proponowanymi poprawkami. Tej operacji nie można cofnąć.",
+    "other": "Usunąć wszystkie {count} zdarzenia z hosta {host}? To wszystkie zdarzenia problemu, więc problem też zostanie usunięty, z notatkami, decyzjami, etykietą i proponowanymi poprawkami. Tej operacji nie można cofnąć."
+  },
+  "delete.event": "Usuń zdarzenie",
+  "delete.eventConfirm": "Usunąć to zdarzenie z hosta {host} ({time})? Tej operacji nie można cofnąć.",
+  "delete.eventLast": "To jedyne zdarzenie problemu, więc problem też zostanie usunięty, z notatkami, decyzjami, etykietą i proponowanymi poprawkami.",
+  "delete.suggestions": "Proponowane poprawki oparte na usuwanych zdarzeniach też zostaną usunięte.",
+  "delete.backups": "Kopie zapasowe na serwerze nadal zawierają to, co usuwasz.",
+  "delete.seeBackups": "Zobacz kopie zapasowe",
+  "delete.progress": "Usuwanie {done} z {total}…",
+  "delete.partial": "Usunięto {done} z {total}. Nie udało się usunąć: {failed}.",
+  "delete.issueDone": "Problem usunięty",
+  "delete.issueGone": "Ten problem został już usunięty.",
+  "delete.issueRedirected": "Ten problem scalono w międzyczasie z innym, więc nic nie zostało usunięte.",
+  "delete.eventGone": "To zdarzenie zostało już usunięte.",
+  "delete.hostGone": "Te zdarzenia zostały już usunięte.",
+
   // An issue's page.
   "issue.back": "Wszystkie problemy",
   "issue.loading": "Wczytywanie problemu",

@@ -177,6 +177,38 @@
   "selection.group": "选择所有已加载的{group}问题",
   "selection.issue": "选择 {title}",
 
+  "delete.action": "删除",
+  "delete.issue": "删除问题",
+  "delete.issueConfirm": "删除此问题及其 {events}？其备注、判断、标签和修复建议都会移除。此操作无法撤销。",
+  "delete.selectedConfirm": "删除“{title}”及其 {events}？其备注、判断、标签和修复建议都会移除。此操作无法撤销。",
+  "delete.issuesConfirm": {
+    "other": "删除 {count} 个问题及其所有事件、备注、判断、标签和修复建议？此操作无法撤销。"
+  },
+  "delete.merged": "合并到其中的内容也会一并删除，指向它们的链接将失效。",
+  "delete.issuesMerged": "合并到这些问题中的内容也会一并删除，指向它们的链接将失效。",
+  "delete.again": "如果再次发生，会作为新问题出现。",
+  "delete.issuesAgain": "再次发生的问题会作为新问题出现。",
+  "delete.hostEventsNamed": "删除来自 {host} 的事件",
+  "delete.hostEventsConfirm": {
+    "other": "删除来自 {host} 的全部 {count} 个事件？问题的计数和时间会重新计算。此操作无法撤销。"
+  },
+  "delete.hostEventsConfirmLast": {
+    "other": "删除来自 {host} 的全部 {count} 个事件？该问题只有这些事件，因此问题及其备注、判断、标签和修复建议也会删除。此操作无法撤销。"
+  },
+  "delete.event": "删除事件",
+  "delete.eventConfirm": "删除来自 {host} 的这个事件（{time}）？此操作无法撤销。",
+  "delete.eventLast": "这是该问题唯一的事件，因此问题及其备注、判断、标签和修复建议也会删除。",
+  "delete.suggestions": "基于所删事件的修复建议也会删除。",
+  "delete.backups": "服务器上保留的备份仍包含你删除的内容。",
+  "delete.seeBackups": "查看备份",
+  "delete.progress": "正在删除第 {done} 个，共 {total} 个…",
+  "delete.partial": "已删除 {done} 个，共 {total} 个。{failed} 个无法删除。",
+  "delete.issueDone": "问题已删除",
+  "delete.issueGone": "此问题已被删除。",
+  "delete.issueRedirected": "此问题已合并到另一个问题，因此未删除任何内容。",
+  "delete.eventGone": "此事件已被删除。",
+  "delete.hostGone": "这些事件已被删除。",
+
   // An issue's page.
   "issue.back": "所有问题",
   "issue.loading": "正在加载问题",

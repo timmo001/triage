@@ -6,6 +6,7 @@ import {
   mdiChevronDown,
   mdiChevronRight,
   mdiClose,
+  mdiDeleteOutline,
   mdiFilterVariant,
   mdiFilterVariantRemove,
   mdiFormatListGroup,
@@ -40,7 +41,7 @@ import {
   tableFeatures,
 } from "@tanstack/lit-table";
 import { Api, Issue } from "@timmo001/effect-triage";
-import { Equal, Option, Predicate, Schema } from "effect";
+import { Equal, Exit, Option, Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
 import { customElement, query, state } from "lit/decorators.js";
@@ -63,11 +64,19 @@ import {
   ListSettings,
   listSettings,
   mergeIssues,
+  removeIssues,
   type RowHeights,
   rowHeights,
   tokenValues,
 } from "./triage.js";
+import {
+  type Confirmation,
+  stoppedBy,
+  type TriageDelete,
+} from "./triage-delete.js";
 import "./triage-filter.js";
+import "@timmo001/groundwork-ui/define/gw-divider.ts";
+import "@timmo001/groundwork-ui/define/layout.ts";
 import "@timmo001/groundwork-ui/define/gw-skeleton.ts";
 import "@timmo001/groundwork-ui/define/gw-button.ts";
 import "@timmo001/groundwork-ui/define/gw-input.ts";
@@ -84,7 +93,9 @@ import {
   renderError,
   renderLoadMoreFailed,
   requestValues,
+  run,
   shown,
+  shownPlain,
   stateBadge,
   type TokenValues,
 } from "./ui.js";
@@ -481,7 +492,6 @@ export class TriageIssues extends LitElement {
         border: var(--triage-border-width) solid var(--triage-accent);
         border-radius: var(--triage-border-radius-md);
       }
-
       .list {
         container-type: inline-size;
         background: var(--triage-surface);
@@ -708,6 +718,8 @@ export class TriageIssues extends LitElement {
   readonly #collection = new AtomController(this, () => collection);
 
   readonly #tokenValues = new AtomController(this, () => tokenValues);
+
+  @query("triage-delete") accessor confirm: TriageDelete | null = null;
 
   /** The columns, and the values behind tokens they were built with. */
   #columns:
@@ -1052,30 +1064,40 @@ export class TriageIssues extends LitElement {
     const busy = this.#bulk.value.waiting || this.#merge.value.waiting;
 
     return html`
-      <div
-        class="toolbar selection"
+      <gw-row
+        class="selection"
+        scroll="narrow"
         role="group"
         aria-label=${t("selection.label")}
       >
         <span>${t("selection.count", { count: ids.length })}</span>
         ${actions.map(
           ([title, path, action]) => html`
-            <button
+            <gw-button
+              size="small"
+              variant="neutral"
+              appearance="outlined"
+              labels="auto"
+              icon=${path}
               ?disabled=${busy}
               @click=${() => {
                 registry.set(bulkAction, { ids, action });
                 this.rowSelection = {};
               }}
+              >${title}</gw-button
             >
-              ${icon(path)} ${title}
-            </button>
           `,
         )}
         ${
           ids.length < 2
             ? nothing
             : html`
-                <button
+                <gw-button
+                  size="small"
+                  variant="neutral"
+                  appearance="outlined"
+                  labels="auto"
+                  icon=${mdiCallMerge}
                   ?disabled=${busy}
                   @click=${() => {
                     registry.set(mergeIssues, {
@@ -1084,16 +1106,139 @@ export class TriageIssues extends LitElement {
                     });
                     this.rowSelection = {};
                   }}
+                  >${t("selection.merge")}</gw-button
                 >
-                  ${icon(mdiCallMerge)} ${t("selection.merge")}
-                </button>
               `
         }
-        <button @click=${() => (this.rowSelection = {})}>
-          ${icon(mdiClose)} ${t("selection.clear")}
-        </button>
-      </div>
+        <gw-divider orientation="vertical"></gw-divider>
+        <gw-button
+          size="small"
+          variant="danger"
+          appearance="outlined"
+          labels="auto"
+          icon=${mdiDeleteOutline}
+          ?disabled=${busy}
+          @click=${(event: MouseEvent) => this.#askDelete(event, ids)}
+          >${t("delete.action")}</gw-button
+        >
+        <gw-button
+          size="small"
+          variant="neutral"
+          appearance="plain"
+          labels="auto"
+          icon=${mdiClose}
+          @click=${() => (this.rowSelection = {})}
+          >${t("selection.clear")}</gw-button
+        >
+      </gw-row>
     `;
+  }
+
+  #askDelete(event: MouseEvent, ids: ReadonlyArray<string>) {
+    const loaded =
+      AsyncResult.getOrElse(this.#issues.value, () => undefined)?.items ?? [];
+
+    if (event.currentTarget instanceof Element) {
+      void this.confirm?.ask(
+        event.currentTarget,
+        this.#deletion(loaded.filter((issue) => ids.includes(issue.id))),
+      );
+    }
+  }
+
+  /** Deletes the ticked issues, unticking each one that goes. */
+  #deletion(issues: ReadonlyArray<Api.IssueSummary>): Confirmation {
+    const total = issues.length;
+    const [first] = issues;
+
+    const confirmation: Confirmation = {
+      text:
+        total === 1 && first !== undefined
+          ? [
+              t("delete.selectedConfirm", {
+                title: shownPlain(first.title, this.#tokenValues.value),
+                events: t("events", { count: first.count }),
+              }),
+              t("delete.merged"),
+              t("delete.again"),
+            ]
+          : [
+              t("delete.issuesConfirm", { count: total }),
+              t("delete.issuesMerged"),
+              t("delete.issuesAgain"),
+            ],
+      run: async (progress) => {
+        let done = 0;
+
+        const report = () => {
+          if (total > 1) {
+            progress(
+              t("delete.progress", {
+                done: Math.min(done + 1, total),
+                total,
+              }),
+            );
+          }
+        };
+
+        report();
+        registry.set(removeIssues, {
+          ids: issues.map((issue) => issue.id),
+          onDone: () => {
+            done += 1;
+            report();
+          },
+        });
+
+        const exit = await run(removeIssues);
+
+        if (Exit.isFailure(exit)) {
+          return stoppedBy(exit.cause, confirmation);
+        }
+
+        const failed = issues.flatMap((issue, index) => {
+          const result = exit.value[index];
+
+          if (result === undefined || Exit.isSuccess(result)) {
+            return [];
+          }
+
+          const stopped = stoppedBy(result.cause, confirmation);
+
+          // Already deleted elsewhere, which is what was asked for
+          return stopped.back === true ? [] : [{ issue, stopped }];
+        });
+
+        const deleted = new Set(issues.map((issue) => issue.id));
+
+        for (const { issue } of failed) {
+          deleted.delete(issue.id);
+        }
+
+        this.rowSelection = Object.fromEntries(
+          Object.entries(this.rowSelection).filter(([id]) => !deleted.has(id)),
+        );
+
+        const [failure] = failed;
+
+        if (failure === undefined) {
+          return undefined;
+        }
+
+        return failed.length === total
+          ? failure.stopped
+          : {
+              message: t("delete.partial", {
+                done: deleted.size,
+                total,
+                failed: failed.length,
+              }),
+              retry: this.#deletion(failed.map(({ issue }) => issue)),
+            };
+      },
+    };
+
+    return confirmation;
   }
 
   #renderHeader(header: Header<typeof features, Api.IssueSummary>) {
@@ -1355,6 +1500,7 @@ export class TriageIssues extends LitElement {
                 ),
             })
       }
+      <triage-delete></triage-delete>
     `;
   }
 

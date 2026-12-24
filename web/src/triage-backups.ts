@@ -13,8 +13,8 @@ import {
   mdiRestore,
   mdiUpload,
 } from "@mdi/js";
-import { Cause, Effect, Exit, Option, Predicate } from "effect";
-import { type Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
+import { Exit } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, query, state } from "lit/decorators.js";
 import { AtomController, registry } from "./AtomController.js";
@@ -31,11 +31,13 @@ import {
   uploadBackup,
 } from "./triage.js";
 import {
+  failureText,
   formatTime,
   icon,
   renderDefect,
   renderEmpty,
   renderError,
+  run,
 } from "./ui.js";
 import "@timmo001/groundwork-ui/define/gw-alert.ts";
 import "@timmo001/groundwork-ui/define/gw-button.ts";
@@ -52,25 +54,6 @@ const sizeText = (bytes: number) =>
     : bytes < 1024 ** 3
       ? `${(bytes / 1024 ** 2).toFixed(1)} MB`
       : `${(bytes / 1024 ** 3).toFixed(2)} GB`;
-
-/** What went wrong, from the server's own message where it gave one. */
-const failure = (cause: Cause.Cause<unknown>) =>
-  Option.match(Cause.findErrorOption(cause), {
-    onNone: () => t("error.unreachable"),
-    onSome: (error) =>
-      Predicate.hasProperty(error, "message") &&
-      Predicate.isString(error.message)
-        ? error.message
-        : t("error.generic"),
-  });
-
-/** Runs a mutation atom, and waits for its result. */
-const run = <A, E>(
-  mutation: Atom.Writable<AsyncResult.AsyncResult<A, E>, never>,
-) =>
-  Effect.runPromiseExit(
-    AtomRegistry.getResult(registry, mutation, { suspendOnWaiting: true }),
-  );
 
 @customElement("triage-backups")
 export class TriageBackups extends LitElement {
@@ -333,7 +316,7 @@ export class TriageBackups extends LitElement {
           }),
           tone: "success",
         }
-      : { text: failure(exit.cause), tone: "danger" };
+      : { text: failureText(exit.cause), tone: "danger" };
   };
 
   /** Saves a kept backup through a one-time link, without leaving the page. */
@@ -344,7 +327,7 @@ export class TriageBackups extends LitElement {
     const exit = await run(backupLink);
 
     if (Exit.isFailure(exit)) {
-      this.notice = { text: failure(exit.cause), tone: "danger" };
+      this.notice = { text: failureText(exit.cause), tone: "danger" };
 
       return;
     }
@@ -363,7 +346,7 @@ export class TriageBackups extends LitElement {
     const exit = await run(removeBackup);
 
     if (Exit.isFailure(exit)) {
-      this.notice = { text: failure(exit.cause), tone: "danger" };
+      this.notice = { text: failureText(exit.cause), tone: "danger" };
     }
   }
 
@@ -404,7 +387,7 @@ export class TriageBackups extends LitElement {
         ? (registry.set(restoreBackup, backup.name), run(restoreBackup)).then(
             (exit) => {
               if (Exit.isFailure(exit)) {
-                throw new Error(failure(exit.cause));
+                throw new Error(failureText(exit.cause));
               }
             },
           )

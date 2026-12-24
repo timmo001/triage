@@ -189,6 +189,44 @@
   "selection.group": "Selecionar todos os problemas carregados em {group}",
   "selection.issue": "Selecionar {title}",
 
+  "delete.action": "Excluir",
+  "delete.issue": "Excluir problema",
+  "delete.issueConfirm": "Excluir este problema e seus {events}? Notas, decisões, rótulo e correções sugeridas serão removidos. Não é possível desfazer.",
+  "delete.selectedConfirm": "Excluir “{title}” e seus {events}? Notas, decisões, rótulo e correções sugeridas serão removidos. Não é possível desfazer.",
+  "delete.issuesConfirm": {
+    "one": "Excluir {count} problema com todos os seus eventos, notas, decisões, rótulos e correções sugeridas? Não é possível desfazer.",
+    "many": "Excluir {count} problemas com todos os seus eventos, notas, decisões, rótulos e correções sugeridas? Não é possível desfazer.",
+    "other": "Excluir {count} problemas com todos os seus eventos, notas, decisões, rótulos e correções sugeridas? Não é possível desfazer."
+  },
+  "delete.merged": "Tudo o que foi mesclado nele também é excluído, e os links para isso param de funcionar.",
+  "delete.issuesMerged": "Tudo o que foi mesclado neles também é excluído, e os links para isso param de funcionar.",
+  "delete.again": "Se acontecer de novo, voltará como um problema novo.",
+  "delete.issuesAgain": "Os que acontecerem de novo voltarão como problemas novos.",
+  "delete.hostEventsNamed": "Excluir eventos de {host}",
+  "delete.hostEventsConfirm": {
+    "one": "Excluir {count} evento de {host}? A contagem e os horários do problema são recalculados. Não é possível desfazer.",
+    "many": "Excluir todos os {count} eventos de {host}? A contagem e os horários do problema são recalculados. Não é possível desfazer.",
+    "other": "Excluir todos os {count} eventos de {host}? A contagem e os horários do problema são recalculados. Não é possível desfazer."
+  },
+  "delete.hostEventsConfirmLast": {
+    "one": "Excluir {count} evento de {host}? É o único evento do problema, então o problema também é excluído, com notas, decisões, rótulo e correções sugeridas. Não é possível desfazer.",
+    "many": "Excluir todos os {count} eventos de {host}? São todos os do problema, então o problema também é excluído, com notas, decisões, rótulo e correções sugeridas. Não é possível desfazer.",
+    "other": "Excluir todos os {count} eventos de {host}? São todos os do problema, então o problema também é excluído, com notas, decisões, rótulo e correções sugeridas. Não é possível desfazer."
+  },
+  "delete.event": "Excluir evento",
+  "delete.eventConfirm": "Excluir este evento de {host} ({time})? Não é possível desfazer.",
+  "delete.eventLast": "É o único evento do problema, então o problema também é excluído, com notas, decisões, rótulo e correções sugeridas.",
+  "delete.suggestions": "Correções sugeridas com base nos eventos excluídos também são excluídas.",
+  "delete.backups": "Os backups guardados no servidor ainda contêm o que você excluir.",
+  "delete.seeBackups": "Ver backups",
+  "delete.progress": "Excluindo {done} de {total}…",
+  "delete.partial": "{done} de {total} excluídos. Não foi possível excluir {failed}.",
+  "delete.issueDone": "Problema excluído",
+  "delete.issueGone": "Este problema já tinha sido excluído.",
+  "delete.issueRedirected": "Este problema foi mesclado em outro, então nada foi excluído.",
+  "delete.eventGone": "Este evento já tinha sido excluído.",
+  "delete.hostGone": "Esses eventos já tinham sido excluídos.",
+
   // An issue's page.
   "issue.back": "Todos os problemas",
   "issue.loading": "Carregando problema",

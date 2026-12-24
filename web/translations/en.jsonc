@@ -190,6 +190,48 @@
   "selection.group": "Select every loaded {group} issue",
   "selection.issue": "Select {title}",
 
+  // Deleting issues and events for good. {title} is an issue's title, {events}
+  // is the events message, {host} is a host's name and {time} a date and time.
+  // {done}, {total} and {failed} are numbers of issues.
+  "delete.action": "Delete",
+  "delete.issue": "Delete issue",
+  "delete.issueConfirm": "Delete this issue and its {events}? Its notes, decisions, label and suggested fixes will be removed. This can't be undone.",
+  "delete.selectedConfirm": "Delete “{title}” and its {events}? Its notes, decisions, label and suggested fixes will be removed. This can't be undone.",
+  // {count} is at least 2.
+  "delete.issuesConfirm": {
+    "one": "Delete {count} issue and all its events, notes, decisions, labels and suggested fixes? This can't be undone.",
+    "other": "Delete {count} issues and all their events, notes, decisions, labels and suggested fixes? This can't be undone."
+  },
+  // Under a confirmation, when other issues were merged into what's deleted.
+  "delete.merged": "Everything merged into it goes too, and links to it stop working.",
+  "delete.issuesMerged": "Everything merged into them goes too, and links to them stop working.",
+  "delete.again": "If it happens again, it comes back as a new issue.",
+  "delete.issuesAgain": "Any that happen again come back as new issues.",
+  // Names the button that deletes all of a host's events in an issue.
+  "delete.hostEventsNamed": "Delete events from {host}",
+  "delete.hostEventsConfirm": {
+    "one": "Delete the {count} event from {host}? The issue's count and times are worked out again. This can't be undone.",
+    "other": "Delete all {count} events from {host}? The issue's count and times are worked out again. This can't be undone."
+  },
+  // The host's events are all the issue has.
+  "delete.hostEventsConfirmLast": {
+    "one": "Delete the {count} event from {host}? It's the issue's only event, so the issue goes too, with its notes, decisions, label and suggested fixes. This can't be undone.",
+    "other": "Delete all {count} events from {host}? They're all the issue has, so the issue goes too, with its notes, decisions, label and suggested fixes. This can't be undone."
+  },
+  "delete.event": "Delete event",
+  "delete.eventConfirm": "Delete this event from {host} ({time})? This can't be undone.",
+  "delete.eventLast": "It's the issue's only event, so the issue goes too, with its notes, decisions, label and suggested fixes.",
+  "delete.suggestions": "Any suggested fix based on deleted events goes too.",
+  "delete.backups": "Backups kept on the server still hold what you delete.",
+  "delete.seeBackups": "See backups",
+  "delete.progress": "Deleting {done} of {total}…",
+  "delete.partial": "Deleted {done} of {total}. {failed} couldn't be deleted.",
+  "delete.issueDone": "Issue deleted",
+  "delete.issueGone": "This issue was already deleted.",
+  "delete.issueRedirected": "This issue has since been merged into another, so nothing was deleted.",
+  "delete.eventGone": "This event was already deleted.",
+  "delete.hostGone": "Those events were already deleted.",
+
   // An issue's page.
   "issue.back": "All issues",
   "issue.loading": "Loading issue",

@@ -30,6 +30,7 @@ import {
   hosts,
   issueHref,
   listSettings,
+  navigate,
   route,
   searchIssues,
 } from "./triage.js";
@@ -56,13 +57,6 @@ const pageHrefs = new Map([
   ["issues", homeHref],
   ["backups", backupsHref],
 ]);
-
-/** Show a page of the UI, as a link within it does. */
-const go = (href: string) => {
-  history.pushState(null, "", new URL(href, document.baseURI).href);
-  window.scrollTo(0, 0);
-  window.dispatchEvent(new PopStateEvent("popstate"));
-};
 
 const words = (): SearchWords => ({
   pages: t("search.pages"),
@@ -99,7 +93,7 @@ const showIssues = (filters: {
     ...(group !== undefined && { group }),
     ...filters,
   });
-  go(homeHref);
+  navigate(homeHref);
 };
 
 @customElement("triage-search")
@@ -151,7 +145,7 @@ export class TriageSearch extends LitElement {
       case "go": {
         const [where = "", ...id] = target.split(":");
 
-        go(
+        navigate(
           where === "issue"
             ? issueHref(id.join(":"))
             : (pageHrefs.get(where) ?? homeHref),

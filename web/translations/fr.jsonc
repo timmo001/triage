@@ -189,6 +189,44 @@
   "selection.group": "Sélectionner tous les problèmes chargés de {group}",
   "selection.issue": "Sélectionner {title}",
 
+  "delete.action": "Supprimer",
+  "delete.issue": "Supprimer le problème",
+  "delete.issueConfirm": "Supprimer ce problème et ses {events} ? Ses notes, décisions, étiquette et correctifs proposés seront retirés. C'est irréversible.",
+  "delete.selectedConfirm": "Supprimer « {title} » et ses {events} ? Ses notes, décisions, étiquette et correctifs proposés seront retirés. C'est irréversible.",
+  "delete.issuesConfirm": {
+    "one": "Supprimer {count} problème avec tous ses événements, notes, décisions, étiquettes et correctifs proposés ? C'est irréversible.",
+    "many": "Supprimer {count} problèmes avec tous leurs événements, notes, décisions, étiquettes et correctifs proposés ? C'est irréversible.",
+    "other": "Supprimer {count} problèmes avec tous leurs événements, notes, décisions, étiquettes et correctifs proposés ? C'est irréversible."
+  },
+  "delete.merged": "Tout ce qui a été fusionné avec lui est aussi supprimé, et les liens vers ces éléments ne fonctionneront plus.",
+  "delete.issuesMerged": "Tout ce qui a été fusionné avec eux est aussi supprimé, et les liens vers ces éléments ne fonctionneront plus.",
+  "delete.again": "S'il se reproduit, il reviendra comme un nouveau problème.",
+  "delete.issuesAgain": "Ceux qui se reproduisent reviendront comme de nouveaux problèmes.",
+  "delete.hostEventsNamed": "Supprimer les événements de {host}",
+  "delete.hostEventsConfirm": {
+    "one": "Supprimer {count} événement de {host} ? Le nombre et les dates du problème sont recalculés. C'est irréversible.",
+    "many": "Supprimer les {count} événements de {host} ? Le nombre et les dates du problème sont recalculés. C'est irréversible.",
+    "other": "Supprimer les {count} événements de {host} ? Le nombre et les dates du problème sont recalculés. C'est irréversible."
+  },
+  "delete.hostEventsConfirmLast": {
+    "one": "Supprimer {count} événement de {host} ? C'est le seul événement du problème : le problème est donc aussi supprimé, avec ses notes, décisions, étiquette et correctifs proposés. C'est irréversible.",
+    "many": "Supprimer les {count} événements de {host} ? Ce sont tous ceux du problème : le problème est donc aussi supprimé, avec ses notes, décisions, étiquette et correctifs proposés. C'est irréversible.",
+    "other": "Supprimer les {count} événements de {host} ? Ce sont tous ceux du problème : le problème est donc aussi supprimé, avec ses notes, décisions, étiquette et correctifs proposés. C'est irréversible."
+  },
+  "delete.event": "Supprimer l'événement",
+  "delete.eventConfirm": "Supprimer cet événement de {host} ({time}) ? C'est irréversible.",
+  "delete.eventLast": "C'est le seul événement du problème : le problème est donc aussi supprimé, avec ses notes, décisions, étiquette et correctifs proposés.",
+  "delete.suggestions": "Les correctifs proposés à partir des événements supprimés sont aussi supprimés.",
+  "delete.backups": "Les sauvegardes conservées sur le serveur contiennent toujours ce que vous supprimez.",
+  "delete.seeBackups": "Voir les sauvegardes",
+  "delete.progress": "Suppression {done} sur {total}…",
+  "delete.partial": "{done} supprimés sur {total}. Échec de la suppression pour {failed}.",
+  "delete.issueDone": "Problème supprimé",
+  "delete.issueGone": "Ce problème avait déjà été supprimé.",
+  "delete.issueRedirected": "Ce problème a depuis été fusionné avec un autre, rien n'a donc été supprimé.",
+  "delete.eventGone": "Cet événement avait déjà été supprimé.",
+  "delete.hostGone": "Ces événements avaient déjà été supprimés.",
+
   // An issue's page.
   "issue.back": "Tous les problèmes",
   "issue.loading": "Chargement du problème",

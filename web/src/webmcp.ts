@@ -12,7 +12,7 @@ import type {
 import { Api, Issue } from "@timmo001/effect-triage";
 import { Result, Schema } from "effect";
 import { registry } from "./AtomController.js";
-import { issueHref, ListSettings, listSettings } from "./triage.js";
+import { issueHref, ListSettings, listSettings, navigate } from "./triage.js";
 
 const text = (message: string): ToolResult => ({
   content: [{ type: "text", text: message }],
@@ -40,17 +40,6 @@ const FilterInput = Schema.Struct({
 });
 
 const OpenInput = Schema.Struct({ id: Schema.NonEmptyString });
-
-/** Shows a page of the UI, as following one of its links would. */
-const go = (href: string) => {
-  const url = new URL(href, document.baseURI);
-
-  if (url.href !== location.href) {
-    history.pushState(null, "", url.href);
-    window.scrollTo(0, 0);
-    window.dispatchEvent(new PopStateEvent("popstate"));
-  }
-};
 
 const filterIssues: ModelContextTool = {
   name: "filter-issues",
@@ -95,7 +84,7 @@ const filterIssues: ModelContextTool = {
     }
 
     registry.set(listSettings, next.success);
-    go("./");
+    navigate("./");
 
     return text(`Showing the issue list with ${JSON.stringify(next.success)}`);
   },
@@ -117,7 +106,7 @@ const openIssue: ModelContextTool = {
       return text("Give the issue's id.");
     }
 
-    go(issueHref(decoded.success.id));
+    navigate(issueHref(decoded.success.id));
 
     return text(`Opened issue ${decoded.success.id}`);
   },

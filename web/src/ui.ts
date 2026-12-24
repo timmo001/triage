@@ -9,7 +9,8 @@ import {
   mdiSleep,
   mdiStarFourPointsOutline,
 } from "@mdi/js";
-import { Predicate } from "effect";
+import { Cause, Effect, Option, Predicate } from "effect";
+import { type Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import { html, svg } from "lit";
 import { registry } from "./AtomController.js";
 import { language, t } from "./i18n.js";
@@ -197,6 +198,25 @@ export const renderError = (error: { readonly _tag: string }) => {
     >${t("error.generic")}</gw-alert
   >`;
 };
+
+/** What went wrong, from the server's own message where it gave one. */
+export const failureText = (cause: Cause.Cause<unknown>) =>
+  Option.match(Cause.findErrorOption(cause), {
+    onNone: () => t("error.unreachable"),
+    onSome: (error) =>
+      Predicate.hasProperty(error, "message") &&
+      Predicate.isString(error.message)
+        ? error.message
+        : t("error.generic"),
+  });
+
+/** Runs a mutation atom, and waits for its result. */
+export const run = <A, E>(
+  mutation: Atom.Writable<AsyncResult.AsyncResult<A, E>, never>,
+) =>
+  Effect.runPromiseExit(
+    AtomRegistry.getResult(registry, mutation, { suspendOnWaiting: true }),
+  );
 
 export const renderDefect = () =>
   html`<gw-alert class="message" tone="danger" urgent

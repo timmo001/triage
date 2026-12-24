@@ -189,6 +189,44 @@
   "selection.group": "Seleccionar todas las incidencias cargadas de {group}",
   "selection.issue": "Seleccionar {title}",
 
+  "delete.action": "Eliminar",
+  "delete.issue": "Eliminar incidencia",
+  "delete.issueConfirm": "¿Eliminar esta incidencia y sus {events}? Se quitarán sus notas, decisiones, etiqueta y soluciones propuestas. No se puede deshacer.",
+  "delete.selectedConfirm": "¿Eliminar «{title}» y sus {events}? Se quitarán sus notas, decisiones, etiqueta y soluciones propuestas. No se puede deshacer.",
+  "delete.issuesConfirm": {
+    "one": "¿Eliminar {count} incidencia y todos sus eventos, notas, decisiones, etiquetas y soluciones propuestas? No se puede deshacer.",
+    "many": "¿Eliminar {count} incidencias y todos sus eventos, notas, decisiones, etiquetas y soluciones propuestas? No se puede deshacer.",
+    "other": "¿Eliminar {count} incidencias y todos sus eventos, notas, decisiones, etiquetas y soluciones propuestas? No se puede deshacer."
+  },
+  "delete.merged": "Todo lo fusionado en ella también se elimina, y sus enlaces dejan de funcionar.",
+  "delete.issuesMerged": "Todo lo fusionado en ellas también se elimina, y sus enlaces dejan de funcionar.",
+  "delete.again": "Si vuelve a ocurrir, aparecerá como una incidencia nueva.",
+  "delete.issuesAgain": "Las que vuelvan a ocurrir aparecerán como incidencias nuevas.",
+  "delete.hostEventsNamed": "Eliminar los eventos de {host}",
+  "delete.hostEventsConfirm": {
+    "one": "¿Eliminar {count} evento de {host}? El recuento y las fechas de la incidencia se vuelven a calcular. No se puede deshacer.",
+    "many": "¿Eliminar los {count} eventos de {host}? El recuento y las fechas de la incidencia se vuelven a calcular. No se puede deshacer.",
+    "other": "¿Eliminar los {count} eventos de {host}? El recuento y las fechas de la incidencia se vuelven a calcular. No se puede deshacer."
+  },
+  "delete.hostEventsConfirmLast": {
+    "one": "¿Eliminar {count} evento de {host}? Es el único evento de la incidencia, así que también se elimina la incidencia, con sus notas, decisiones, etiqueta y soluciones propuestas. No se puede deshacer.",
+    "many": "¿Eliminar los {count} eventos de {host}? Son todos los de la incidencia, así que también se elimina la incidencia, con sus notas, decisiones, etiqueta y soluciones propuestas. No se puede deshacer.",
+    "other": "¿Eliminar los {count} eventos de {host}? Son todos los de la incidencia, así que también se elimina la incidencia, con sus notas, decisiones, etiqueta y soluciones propuestas. No se puede deshacer."
+  },
+  "delete.event": "Eliminar evento",
+  "delete.eventConfirm": "¿Eliminar este evento de {host} ({time})? No se puede deshacer.",
+  "delete.eventLast": "Es el único evento de la incidencia, así que también se elimina la incidencia, con sus notas, decisiones, etiqueta y soluciones propuestas.",
+  "delete.suggestions": "También se eliminan las soluciones propuestas basadas en los eventos eliminados.",
+  "delete.backups": "Las copias de seguridad del servidor conservan lo que elimines.",
+  "delete.seeBackups": "Ver copias de seguridad",
+  "delete.progress": "Eliminando {done} de {total}…",
+  "delete.partial": "Se eliminaron {done} de {total}. No se pudieron eliminar {failed}.",
+  "delete.issueDone": "Incidencia eliminada",
+  "delete.issueGone": "Esta incidencia ya se había eliminado.",
+  "delete.issueRedirected": "Esta incidencia se ha fusionado con otra, así que no se ha eliminado nada.",
+  "delete.eventGone": "Este evento ya se había eliminado.",
+  "delete.hostGone": "Esos eventos ya se habían eliminado.",
+
   // An issue's page.
   "issue.back": "Todas las incidencias",
   "issue.loading": "Cargando la incidencia",
