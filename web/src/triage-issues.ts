@@ -80,6 +80,7 @@ import "@timmo001/groundwork-ui/define/gw-divider.ts";
 import "@timmo001/groundwork-ui/define/layout.ts";
 import "@timmo001/groundwork-ui/define/gw-skeleton.ts";
 import "@timmo001/groundwork-ui/define/gw-button.ts";
+import "@timmo001/groundwork-ui/define/gw-checkbox.ts";
 import "@timmo001/groundwork-ui/define/gw-input.ts";
 import "@timmo001/groundwork-ui/define/gw-menu-button.ts";
 import "@timmo001/groundwork-ui/define/gw-sheet.ts";
@@ -477,6 +478,12 @@ export class TriageIssues extends LitElement {
         padding-block: 0;
       }
 
+      .options .suggested {
+        margin-inline: calc(-1 * var(--triage-filter-inset));
+        padding: var(--triage-space-3) var(--triage-filter-inset);
+        border-bottom: var(--triage-border-width) solid var(--triage-border);
+      }
+
       .count {
         min-width: 1.5rem;
         padding: var(--triage-space-0-5) var(--triage-space-1-5);
@@ -783,12 +790,14 @@ export class TriageIssues extends LitElement {
    */
   #update(change: {
     readonly [K in keyof ListSettings]?:
-      string | ReadonlyArray<string> | undefined;
+      string | boolean | ReadonlyArray<string> | undefined;
   }) {
     const next = decodeSettings(
       Object.fromEntries(
         Object.entries({ ...this.#settings.value, ...change }).filter(
-          ([, value]) => value !== undefined && value.length > 0,
+          ([, value]) =>
+            value === true ||
+            (value !== undefined && value !== false && value.length > 0),
         ),
       ),
     );
@@ -854,6 +863,7 @@ export class TriageIssues extends LitElement {
       settings.host,
       settings.kind,
       settings.label,
+      settings.suggested,
     ].filter((value) => value !== undefined).length;
 
     return html`
@@ -984,7 +994,8 @@ export class TriageIssues extends LitElement {
             settings.state === undefined &&
             settings.host === undefined &&
             settings.kind === undefined &&
-            settings.label === undefined
+            settings.label === undefined &&
+            settings.suggested === undefined
           }
           @click=${() =>
             this.#update({
@@ -992,9 +1003,20 @@ export class TriageIssues extends LitElement {
               host: undefined,
               kind: undefined,
               label: undefined,
+              suggested: undefined,
             })}
           >${t("filters.clear")}</gw-button
         >
+        <gw-switch
+          class="suggested"
+          label=${t("mergeSuggestions.filter")}
+          .checked=${settings.suggested === true}
+          @change=${(event: Event) => {
+            if (event.target instanceof HTMLInputElement) {
+              this.#update({ suggested: event.target.checked });
+            }
+          }}
+        ></gw-switch>
         <triage-filter
           label=${t("filter.state")}
           path=${mdiListStatus}

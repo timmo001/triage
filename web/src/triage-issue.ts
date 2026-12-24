@@ -62,6 +62,7 @@ import {
   type TriageDelete,
 } from "./triage-delete.js";
 import { changes } from "./read-only.js";
+import "./triage-merge-suggestions.js";
 import "@timmo001/groundwork-ui/define/gw-divider.ts";
 import "@timmo001/groundwork-ui/define/gw-skeleton.ts";
 import "@timmo001/groundwork-ui/define/layout.ts";
@@ -766,6 +767,11 @@ export class TriageIssue extends LitElement {
               ? this.#renderFingerprints(value)
               : nothing
           }
+          <triage-merge-suggestions
+            .issueId=${value.issue.id}
+            .suggestions=${value.mergeSuggestions}
+            .values=${this.#tokenValues.value}
+          ></triage-merge-suggestions>
           <h2>${t("issue.notes")}</h2>
           ${renderNotes(value.notes)}
           <h2>${t("issue.decisions")}</h2>
@@ -1080,6 +1086,7 @@ export class TriageIssue extends LitElement {
     requestValues([
       current?.issue.title,
       ...(current?.nearby.map((other) => other.title) ?? []),
+      ...(current?.mergeSuggestions.map((other) => other.title) ?? []),
       ...(current?.warnings.map((warning) => warning.example) ?? []),
       ...(loaded?.items.flatMap((event) => [
         event.message,

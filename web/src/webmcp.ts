@@ -30,6 +30,7 @@ const FilterInput = Schema.Struct({
   host: Schema.optionalKey(Schema.Array(Schema.String)),
   kind: Schema.optionalKey(Schema.Array(Issue.Kind)),
   label: Schema.optionalKey(Schema.Array(Api.LabelFilter)),
+  suggested: Schema.optionalKey(Schema.Boolean),
   search: Schema.optionalKey(Schema.String),
   sort: Schema.optionalKey(Api.IssueSort),
   order: Schema.optionalKey(Api.SortOrder),
@@ -56,6 +57,10 @@ const filterIssues: ModelContextTool = {
       },
       kind: list(Issue.Kind.literals, "The kinds to show"),
       label: list(Api.LabelFilter.literals, "The labels to show"),
+      suggested: {
+        type: "boolean",
+        description: "Only issues that may be the same problem as another",
+      },
       search: { type: "string", description: "Words in the issue's title" },
       sort: { type: "string", enum: Api.IssueSort.literals },
       order: { type: "string", enum: Api.SortOrder.literals },
@@ -74,7 +79,11 @@ const filterIssues: ModelContextTool = {
       Object.entries({
         ...registry.get(listSettings),
         ...change.success,
-      }).filter(([, value]) => value !== undefined && value.length > 0),
+      }).filter(
+        ([, value]) =>
+          value === true ||
+          (value !== undefined && value !== false && value.length > 0),
+      ),
     );
 
     const next = Schema.decodeUnknownResult(ListSettings)(merged);

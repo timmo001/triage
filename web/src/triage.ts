@@ -91,6 +91,8 @@ export const ListSettings = Schema.Struct({
   host: Schema.optional(Schema.Array(Schema.String)),
   kind: Schema.optional(Schema.Array(Issue.Kind)),
   label: Schema.optional(Schema.Array(Api.LabelFilter)),
+  /** Only issues with a merge suggestion. */
+  suggested: Schema.optional(Schema.Boolean),
   search: Schema.optional(Schema.String),
 });
 
@@ -180,9 +182,9 @@ export const issueList = TriageApi.runtime.factory.withReactivity(issuesKey)(
 
 /** The settings the counts depend on, so changing the state or sort keeps them. */
 const countFilters = Atom.make((get): Api.IssueFilters => {
-  const { host, kind, label, search } = get(listSettings);
+  const { host, kind, label, suggested, search } = get(listSettings);
 
-  return { host, kind, label, search };
+  return { host, kind, label, suggested, search };
 }).pipe(Atom.withEquality<Api.IssueFilters>(Equal.equals));
 
 /** How many issues match the list's filters, in all and in each state. */
@@ -368,6 +370,16 @@ export const resolveTokens = TriageApi.runtime
 export const mergeIssues = TriageApi.mutation("issues", "merge");
 
 export const unmergeIssue = TriageApi.mutation("issues", "unmerge");
+
+export const dismissMergeSuggestion = TriageApi.mutation(
+  "issues",
+  "dismissMergeSuggestion",
+);
+
+export const restoreMergeSuggestion = TriageApi.mutation(
+  "issues",
+  "restoreMergeSuggestion",
+);
 
 const backupsKey = ["backups"];
 
