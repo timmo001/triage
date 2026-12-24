@@ -13,6 +13,11 @@ on:
       - .github/workflows/deploy-docs.yml
       - docs/**
       - mise.toml
+      # The demo is built from these into the docs site
+      - web/**
+      - packages/effect-triage/**
+      - src/journal/**
+      - src/redact.ts
   workflow_dispatch: {}
 
 # Deploys queue rather than cancel, so a stack update never stops halfway

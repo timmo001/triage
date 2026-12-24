@@ -30,9 +30,14 @@ depends = ["install"]
 run = "bun run build"
 
 [tasks."demo:build"]
-description = "Build the read-only demo of the web UI into web/dist-demo"
+description = "Build the read-only demo of the web UI into the docs site's public/embeds/demo"
 depends = ["install"]
 run = "bun web/build-demo.ts"
+
+[tasks."demo:test"]
+description = "Build the demo, then click through it in a headless Chrome"
+depends = ["demo:build"]
+run = "bun scripts/web-demo-clickthrough.ts"
 
 [tasks."build:packages"]
 description = "Build @timmo001/effect-triage and @timmo001/effect-triage-client into their dist directories"
@@ -136,7 +141,7 @@ run = ["rm -rf .blume/.cache/vite", "bun run dev"]
 
 [tasks."docs:build"]
 description = "Build the docs site"
-depends = ["docs:install"]
+depends = ["docs:install", "demo:build"]
 dir = "docs"
 run = "bun run build"
 

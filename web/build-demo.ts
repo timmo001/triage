@@ -1,9 +1,10 @@
 /**
- * Builds the read-only demo into `dist-demo/`, to be served at
- * `/embeds/demo/`: the web UI again from `demo.html`, with `src/env.ts`
- * swapped for the demo's and the made-up data put into `src/demo/data.ts`.
- * The events are made here, from the made-up journal entries in
- * `src/demo/fixtures.ts`, by the code a host runs on its real journal.
+ * Builds the read-only demo into the docs site's `public/embeds/demo/`, to be
+ * served at `/embeds/demo/`: the web UI again from `demo.html`, with
+ * `src/env.ts` swapped for the demo's and the made-up data put into
+ * `src/demo/data.ts`. The events are made here, from the made-up journal
+ * entries in `src/demo/fixtures.ts`, by the code a host runs on its real
+ * journal.
  */
 import path from "node:path";
 import { BunRuntime, BunServices } from "@effect/platform-bun";
@@ -230,7 +231,7 @@ export const data = ${JSON.stringify(data)};`,
 });
 
 if (import.meta.main) {
-  const outDir = path.join(root, "dist-demo");
+  const outDir = path.join(root, "..", "docs", "public", "embeds", "demo");
 
   buildDemo(outDir).pipe(
     Effect.andThen(
