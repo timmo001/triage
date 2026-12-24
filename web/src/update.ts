@@ -62,12 +62,18 @@ export const mismatched = () => {
     return;
   }
 
-  if (sessionStorage.getItem(reloadedKey) !== version) {
-    sessionStorage.setItem(reloadedKey, version);
-    updating = true;
-    void reloadForUpdate();
+  // Where storage is blocked it can't tell a second try from the first, so it
+  // leaves the reload to the banner rather than looping.
+  try {
+    if (sessionStorage.getItem(reloadedKey) !== version) {
+      sessionStorage.setItem(reloadedKey, version);
+      updating = true;
+      void reloadForUpdate();
 
-    return;
+      return;
+    }
+  } catch {
+    // Storage is blocked.
   }
 
   stale = true;

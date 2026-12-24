@@ -11,11 +11,25 @@ const dismissedKey = "triage:install-dismissed";
 /** Whether the browser has an install prompt to show. */
 export const canInstall = () => pwa.canInstall();
 
-/** Whether the banner has been turned down. */
-export const dismissed = () => localStorage.getItem(dismissedKey) !== null;
+/**
+ * Whether the banner has been turned down. Where storage is blocked, even
+ * reading `localStorage` throws, and nothing is remembered.
+ */
+export const dismissed = () => {
+  try {
+    return localStorage.getItem(dismissedKey) !== null;
+  } catch {
+    return false;
+  }
+};
 
-export const turnDown = () =>
-  localStorage.setItem(dismissedKey, new Date().toISOString());
+export const turnDown = () => {
+  try {
+    localStorage.setItem(dismissedKey, new Date().toISOString());
+  } catch {
+    // Storage is blocked.
+  }
+};
 
 /** Shows the browser's install prompt, and counts turning it down as Not now. */
 export const install = async () => {
