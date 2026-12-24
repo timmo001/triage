@@ -1,4 +1,6 @@
 /** The demo's side of `../env.ts`: the fake server and nothing kept for good. */
+import { GwButton } from "@timmo001/groundwork-ui/gw-button.ts";
+import { toast } from "@timmo001/groundwork-ui/gw-toast.ts";
 import { Layer } from "effect";
 import { HttpClient } from "effect/http";
 import type * as Env from "../env.js";
@@ -12,6 +14,8 @@ export const readOnly = "The demo is read only." satisfies typeof Env.readOnly;
 const refuse = (event: Event) => {
   event.preventDefault();
   event.stopImmediatePropagation();
+  // The banner may have scrolled away, so say why where they are
+  toast(readOnly, { key: "read-only" });
 };
 
 /**
@@ -30,6 +34,16 @@ export const turnOff = ((element: Element) => {
 
   if (element instanceof HTMLTextAreaElement) {
     element.readOnly = true;
+  }
+
+  // Focus lands on `gw-button`'s own button, which it doesn't pass
+  // `aria-disabled` to. Take out once it does.
+  if (element instanceof GwButton) {
+    void element.updateComplete.then(() =>
+      element.shadowRoot
+        ?.querySelector("button")
+        ?.setAttribute("aria-disabled", "true"),
+    );
   }
 
   // Added once however often this runs, and ahead of the control's own

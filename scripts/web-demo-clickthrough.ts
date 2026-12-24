@@ -198,10 +198,24 @@ const clickThrough = Effect.gen(function* () {
 
   const title = yield* evaluate(heading);
 
-  // Pressing one does nothing
+  // Pressing one does nothing but say why
   yield* click("Delete issue", "gw-button[data-read-only][variant=danger]");
 
-  const open = yield* evaluate(`all("[popover]:popover-open").length`);
+  // Focus lands on the button inside, so that's what has to say it's off
+  const unsaid = yield* evaluate(
+    `all("gw-button[data-read-only]").filter((element) =>
+      element.shadowRoot.querySelector("button")?.getAttribute("aria-disabled") !== "true").length`,
+  );
+
+  if (unsaid !== 0) {
+    problems.push(
+      `${String(unsaid)} turned-off buttons didn't say so to a screen reader`,
+    );
+  }
+
+  const open = yield* evaluate(
+    `all("[popover]:popover-open:not(gw-toaster)").length`,
+  );
 
   if (open !== 0) {
     problems.push("a delete asked to be confirmed");
