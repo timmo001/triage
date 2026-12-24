@@ -5082,15 +5082,19 @@ export class Store extends Context.Service<
 
       yield* sql`DELETE FROM events WHERE issue_id = ${id}`;
       yield* sql`DELETE FROM event_tallies WHERE issue_id = ${id}`;
+      // The merged issues' suggestions go too, as their events did, and only
+      // the redirects say which those are
+      const gone = sql`SELECT ${id} UNION SELECT id FROM issue_redirects WHERE issue_id = ${id}`;
+      yield* sql`
+        DELETE FROM merge_suggestions
+        WHERE issue_a IN (${gone}) OR issue_b IN (${gone})
+      `;
       yield* sql`DELETE FROM issue_redirects WHERE issue_id = ${id}`;
       yield* sql`DELETE FROM rule_splits WHERE issue_id = ${id}`;
       yield* sql`DELETE FROM decisions WHERE issue_id = ${id}`;
       yield* sql`DELETE FROM suggestions WHERE issue_id = ${id}`;
       yield* sql`DELETE FROM labels WHERE issue_id = ${id}`;
       yield* sql`DELETE FROM notes WHERE issue_id = ${id}`;
-      yield* sql`
-        DELETE FROM merge_suggestions WHERE issue_a = ${id} OR issue_b = ${id}
-      `;
       yield* sql`DELETE FROM issues WHERE id = ${id}`;
 
       return owned.map((row) => row.fingerprint);

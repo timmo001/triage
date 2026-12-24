@@ -1680,19 +1680,22 @@ describe("Store merge suggestions", () => {
     });
   });
 
-  test("deletes an issue's suggestions with it, dismissed ones too", async () => {
+  test("deletes an issue's suggestions with it, those merged into it too", async () => {
+    const oldest = failing("d", "?", 4);
+
     const left = await withFile((filename) =>
       Effect.gen(function* () {
         const store = yield* Store;
 
-        yield* store.add([first, second, third]);
+        yield* store.add([first, second, third, oldest]);
         yield* store.suggestMerges;
         yield* store.dismissMergeSuggestion(
           issueOf(first),
           issueOf(second),
           "test",
         );
-        yield* store.deleteIssue(issueOf(first));
+        yield* store.merge([issueOf(first), issueOf(oldest)], "test");
+        yield* store.deleteIssue(issueOf(oldest));
 
         using db = new Database(filename, { readonly: true });
 
