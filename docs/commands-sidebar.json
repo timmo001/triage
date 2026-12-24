@@ -21,6 +21,7 @@
   "/commands/note",
   "/commands/merge",
   "/commands/unmerge",
+  "/commands/delete",
   "/commands/agreement",
   "/commands/mcp",
   "/commands/agent"
