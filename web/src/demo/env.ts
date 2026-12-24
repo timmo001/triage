@@ -26,6 +26,13 @@ export const pwa = {
   worker: Promise.resolve(undefined),
 } satisfies typeof Env.pwa;
 
+// In the `#`, so refreshing a page asks the docs site for the one file it has
+export const pageHref = ((path: string) =>
+  `#/${path}`) satisfies typeof Env.pageHref;
+
+export const currentPage = (() =>
+  `/${location.hash.replace(/^#\/?/, "")}`) satisfies typeof Env.currentPage;
+
 export const themeKey = "triage-demo:theme" satisfies typeof Env.themeKey;
 
 export const searchHistoryKey = "" satisfies typeof Env.searchHistoryKey;

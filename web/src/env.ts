@@ -26,5 +26,17 @@ export const themeKey: string = "triage:theme";
 /** Where the search keeps what was picked before; empty keeps nothing. */
 export const searchHistoryKey: string = "triage";
 
+/** The link to the UI's page at `path`, such as `backups`; empty for the list. */
+export const pageHref = (path: string): string => path || "./";
+
+/** The path of the open page below the UI's base, such as `/backups`. */
+export const currentPage = (): string => {
+  const base = new URL(document.baseURI).pathname;
+
+  return location.pathname.startsWith(base)
+    ? `/${location.pathname.slice(base.length)}`
+    : location.pathname;
+};
+
 /** Why nothing can be changed, when it can't. */
 export const readOnly: string | undefined = undefined;

@@ -423,9 +423,7 @@ const basePath = new URL(document.baseURI).pathname;
 const issuePattern = new URLPattern({ pathname: "/issues/:id" });
 
 const parseRoute = (): Route => {
-  const path = location.pathname.startsWith(basePath)
-    ? `/${location.pathname.slice(basePath.length)}`
-    : location.pathname;
+  const path = env.currentPage();
 
   if (path === "/backups") {
     return Route.Backups();
@@ -520,11 +518,12 @@ export const route = Atom.readable((get) => {
 });
 
 /** Links resolve against the page's base, so they work under any prefix. */
-export const homeHref = "./";
+export const homeHref = env.pageHref("");
 
-export const issueHref = (id: string) => `issues/${encodeURIComponent(id)}`;
+export const issueHref = (id: string) =>
+  env.pageHref(`issues/${encodeURIComponent(id)}`);
 
-export const backupsHref = "backups";
+export const backupsHref = env.pageHref("backups");
 
 /**
  * Restore the backup in `file`, from this device, telling `progress` how much

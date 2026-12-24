@@ -5,6 +5,8 @@
     <!-- Nothing the demo asks for may leave the page, past its fake server too -->
     <meta http-equiv="Content-Security-Policy" content="connect-src 'none'" />
     <base href="/embeds/demo/" />
+    <!-- The docs page is what search engines should find, not the app in it -->
+    <meta name="robots" content="noindex" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <title>Triage demo</title>
@@ -13,6 +15,9 @@
     <script type="module" src="./src/demo/main.ts"></script>
   </head>
   <body>
+    <gw-banner open>
+      Demo with made-up data. Nothing here can be changed.
+    </gw-banner>
     <triage-app></triage-app>
   </body>
 </html>
