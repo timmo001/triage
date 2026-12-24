@@ -316,9 +316,14 @@ export const fixtures: ReadonlyArray<Fixture> = [
       ["birch", days(2)],
       ["birch", days(5)],
       ["birch", days(8)],
+      // Enough more to page through, from a second host too
+      ...Array.from({ length: 40 }, (_, index): Source["happened"][number] => [
+        index % 3 === 0 ? "atlas" : "birch",
+        days(9) + index * hours(7),
+      ]),
     ],
     expired: [["birch", 214, days(160), days(40)]],
-    decisions: [decision(30, 0.66, 1.8, "hardware", 220)],
+    decisions: [decision(30, 0.66, 1.8, "hardware", 260)],
     warnings: [
       {
         host: "birch",
