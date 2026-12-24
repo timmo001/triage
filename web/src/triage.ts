@@ -1,4 +1,3 @@
-import { BrowserKeyValueStore } from "@effect/platform-browser";
 import { Api, Issue, Version } from "@timmo001/effect-triage";
 import {
   Data,
@@ -10,18 +9,14 @@ import {
   Schema,
   Stream,
 } from "effect";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientError,
-  HttpClientRequest,
-} from "effect/http";
+import { HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 import { HttpApiMiddleware } from "effect/http-api";
 import { Atom, AtomHttpApi, Reactivity } from "effect/reactivity";
 import { registry } from "./AtomController.js";
+import * as env from "./env.js";
 import { mismatched, version } from "./update.js";
 
-const storage = Atom.runtime(BrowserKeyValueStore.layerLocalStorage);
+const storage = Atom.runtime(env.storage);
 
 /** The admin token, kept in the browser. Empty until someone signs in. */
 export const token = Atom.kvs({
@@ -48,7 +43,7 @@ export class TriageApi extends AtomHttpApi.Service<TriageApi>()(
         next(HttpClientRequest.bearerToken(request, get(token)));
 
       return Layer.mergeAll(
-        FetchHttpClient.layer,
+        env.httpClient,
         HttpApiMiddleware.layerClient(Api.HostAuthorization, bearer),
         HttpApiMiddleware.layerClient(Api.AdminAuthorization, bearer),
         HttpApiMiddleware.layerClient(Api.WorkerAuthorization, bearer),

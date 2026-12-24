@@ -1,8 +1,9 @@
 import { Api } from "@timmo001/effect-triage";
 import { Context, Effect, Layer, Predicate, Schedule } from "effect";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import { HttpClient } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import type { TemplateResult } from "lit";
+import { httpClient } from "./env.js";
 import type { Key } from "./messageKeys.js";
 
 /** The web UI's text in the language the server is set to. */
@@ -27,7 +28,7 @@ export class Translations extends Context.Service<
 
       return Translations.of(yield* client.translations());
     }),
-  ).pipe(Layer.provide(FetchHttpClient.layer));
+  ).pipe(Layer.provide(httpClient));
 }
 
 let current: Api.Translations | undefined;

@@ -12,6 +12,7 @@ import { css, html, LitElement, nothing } from "lit";
 import { customElement } from "lit/decorators.js";
 import { AtomController, registry } from "./AtomController.js";
 import { t } from "./i18n.js";
+import { searchHistoryKey } from "./env.js";
 import {
   currentPage,
   currentValue,
@@ -220,7 +221,7 @@ export class TriageSearch extends LitElement {
       >
       <gw-command-menu
         id="search"
-        history-key="triage"
+        history-key=${searchHistoryKey}
         label=${t("search.label")}
         placeholder=${t("search.placeholder")}
         no-match-label=${t("search.noMatch")}
