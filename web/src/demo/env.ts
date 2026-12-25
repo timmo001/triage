@@ -1,5 +1,4 @@
 /** The demo's side of `../env.ts`: the fake server and nothing kept for good. */
-import { GwButton } from "@timmo001/groundwork-ui/gw-button.ts";
 import { toast } from "@timmo001/groundwork-ui/gw-toast.ts";
 import { Layer } from "effect";
 import { HttpClient } from "effect/http";
@@ -35,16 +34,6 @@ export const turnOff = ((element: Element) => {
 
   if (element instanceof HTMLTextAreaElement) {
     element.readOnly = true;
-  }
-
-  // Focus lands on `gw-button`'s own button, which it doesn't pass
-  // `aria-disabled` to. Take out once it does.
-  if (element instanceof GwButton) {
-    void element.updateComplete.then(() =>
-      element.shadowRoot
-        ?.querySelector("button")
-        ?.setAttribute("aria-disabled", "true"),
-    );
   }
 
   // Added once however often this runs, and ahead of the control's own
