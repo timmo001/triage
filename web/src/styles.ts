@@ -40,7 +40,11 @@ export const shared = [
       fill: currentColor;
     }
 
-    button {
+    /*
+   * Not Groundwork's own, such as a field's show button: its styles are in a
+   * layer, so this would win over them, even over the one that hides it
+   */
+    button:where(:not([class^="gw-"])) {
       display: inline-flex;
       align-items: center;
       gap: var(--triage-space-1-5);
