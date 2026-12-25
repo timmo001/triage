@@ -8,6 +8,7 @@ on:
       - main
     paths:
       - src/**
+      - web/**
       - packages/*/src/**
       - packages/*/package.json
       - package.json
