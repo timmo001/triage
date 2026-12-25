@@ -1617,6 +1617,106 @@ describe("Store deletes", () => {
     expect(result.recreated.issue.kind).toBe("UnitFailure");
     expect(result.recreated.issue.count).toBe(1);
   });
+
+  test("starts a fresh issue when a freed fingerprint's natural ID is taken by an issue or redirect", async () => {
+    const first = error("a1", "alpha", {
+      host: "desktop",
+      timestamp: now - 20_000,
+    });
+
+    const second = error("b1", "beta", {
+      host: "laptop",
+      timestamp: now - 10_000,
+    });
+
+    const recurring = error("a2", "alpha", {
+      host: "desktop",
+      timestamp: now,
+    });
+
+    const burst = error("a3", "alpha", {
+      host: "desktop",
+      message: "alpha follow-up",
+      timestamp: now + 100,
+    });
+
+    const earlier = error("c1", "gamma", {
+      host: "server",
+      timestamp: now - 30_000,
+    });
+
+    const takenByIssue = await Effect.gen(function* () {
+      const store = yield* Store;
+      const kept = issueOf(first);
+
+      yield* store.add([first, second]);
+      yield* store.merge([kept, issueOf(second)], "test");
+      yield* store.setStatus(kept, "resolved", { by: "test" });
+      yield* store.deleteHostEvents(kept, "desktop");
+      yield* store.add([recurring, burst]);
+
+      const issues = yield* store.issues({ limit: 10 });
+      const old = Option.getOrThrow(yield* store.review(kept, 10));
+
+      return { issues, old };
+    }).pipe(Effect.provide(Store.layerFile(":memory:")), Effect.runPromise);
+
+    const freshFromIssue = takenByIssue.issues.find(
+      (issue) => issue.id !== issueOf(first),
+    );
+
+    expect(takenByIssue.issues).toHaveLength(2);
+    expect(takenByIssue.old.issue.state).toBe("resolved");
+    expect(takenByIssue.old.issue.count).toBe(1);
+    expect(takenByIssue.old.fingerprints).toEqual([
+      { fingerprint: Issue.fromEvent(second).fingerprint, count: 1 },
+    ]);
+    expect(freshFromIssue).toMatchObject({
+      state: "new",
+      count: 2,
+      title: Issue.fromEvent(recurring).title,
+    });
+
+    const takenByRedirect = await Effect.gen(function* () {
+      const store = yield* Store;
+      const kept = issueOf(first);
+      const oldest = issueOf(earlier);
+
+      yield* store.add([earlier, first, second]);
+      yield* store.merge([kept, issueOf(second)], "test");
+
+      const unmerged = yield* store.unmerge(
+        kept,
+        Issue.fromEvent(first).fingerprint,
+        "test",
+      );
+
+      yield* store.merge([oldest, kept], "test");
+      yield* store.deleteIssue(unmerged);
+      yield* store.add([recurring]);
+
+      const issues = yield* store.issues({ limit: 10 });
+      const created = issues.find((issue) => issue.id !== oldest);
+
+      return {
+        issues,
+        created,
+        redirect: Option.getOrThrow(yield* store.review(kept, 10)).issue.id,
+        reviewed:
+          created === undefined
+            ? undefined
+            : Option.getOrThrow(yield* store.review(created.id, 10)).issue.id,
+        deleted:
+          created === undefined ? 0 : yield* store.deleteIssue(created.id),
+      };
+    }).pipe(Effect.provide(Store.layerFile(":memory:")), Effect.runPromise);
+
+    expect(takenByRedirect.issues).toHaveLength(2);
+    expect(takenByRedirect.created?.id).not.toBe(issueOf(first));
+    expect(takenByRedirect.redirect).toBe(issueOf(earlier));
+    expect(takenByRedirect.reviewed).toBe(takenByRedirect.created?.id);
+    expect(takenByRedirect.deleted).toBe(1);
+  });
 });
 
 describe("Store merge suggestions", () => {
