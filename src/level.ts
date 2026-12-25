@@ -90,6 +90,8 @@ const formats: ReadonlyArray<RegExp> = [
   /^\[\d{4}-\d{2}-\d{2} [^\]]*\] \[\d+\] \[(?<level>[A-Z]+)\]/,
   // Tautulli: `2026-12-24 14:03:45 - WARNING ::`
   /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} - (?<level>[A-Z]+) +::/,
+  // Glances: `2026-12-24 14:03:45,123 -- INFO -- Message`
+  /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d+ -- (?<level>[A-Z]+) -- /,
   // ONNX Runtime: `2026-12-24 14:03:45.123 [W:onnxruntime:Default]`
   /^(?:[^\s\d]*\d\S*\s+){0,2}\[(?<level>[VIWEF]):onnxruntime:/,
 ];
