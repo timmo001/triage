@@ -16,9 +16,12 @@ export const unitCommands = (
       ]
     : [`systemctl status ${quoted(unit)}`, `journalctl -u ${quoted(unit)}`];
 
-/** A command in Markdown, up to the end of its line, code span or pipe. */
+/**
+ * A command in Markdown, up to the end of its line, code span or pipe, or the
+ * next command in the same sentence.
+ */
 const commandPattern =
-  /(?:\bsudo\s+)?\b(?:journalctl|systemctl)\b(?:\\\n|[^\n`|;&])*/g;
+  /(?:\bsudo\s+)?\b(?:journalctl|systemctl)\b(?:\\\n|(?!\b(?:sudo\s+)?(?:journalctl|systemctl)\b)[^\n`|;&])*/g;
 
 const verbs =
   "status|start|stop|restart|try-restart|reload|reload-or-restart|enable|disable|reenable|mask|unmask|edit|revert|cat|show|kill|clean|reset-failed|is-active|is-enabled|is-failed|list-dependencies";
@@ -58,7 +61,7 @@ export const correctUserUnit = (
   );
 
   return text.replace(commandPattern, (command) => {
-    const scoped = /\s--user(?=\s|$)/.test(command)
+    const scoped = /\s--(?:user|system)(?=\s|$)/.test(command)
       ? command
       : command
           .replace(systemctl, "systemctl --user")

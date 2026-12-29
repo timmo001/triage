@@ -21,6 +21,14 @@ describe("correctUserUnit", () => {
       "Run `systemctl --user restart app`, then `journalctl --user-unit app | tail`.",
     ],
     [
+      "Run sudo systemctl restart docker.service and check journalctl -u app.",
+      "Run sudo systemctl restart docker.service and check journalctl --user-unit app.",
+    ],
+    [
+      "Run systemctl --user status other, then systemctl stop app then systemctl start app",
+      "Run systemctl --user status other, then systemctl --user stop app then systemctl --user start app",
+    ],
+    [
       "```bash\nsystemctl stop app\njournalctl \\\n  -u app\n```",
       "```bash\nsystemctl --user stop app\njournalctl \\\n  --user-unit app\n```",
     ],
@@ -43,6 +51,7 @@ describe("correctUserUnit", () => {
     "journalctl -u app.service --user",
     "systemctl --user restart app.service",
     "systemctl restart app.service --user",
+    "systemctl --system status app.service",
     "journalctl -u app-helper.service",
     "journalctl -u my-app.service",
     "sudo systemctl restart app.timer",
