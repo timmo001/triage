@@ -9,21 +9,16 @@ import { css, html, LitElement, nothing } from "lit";
 import { customElement, query, state } from "lit/decorators.js";
 import { AtomController, registry } from "./AtomController.js";
 import { t } from "./i18n.js";
-import {
-  canInstall,
-  dismissed,
-  install,
-  onInstallChange,
-  turnDown,
-} from "./install.js";
+import { pwa, staleEvent, update } from "./pwa.js";
 import { shared } from "./styles.js";
 import { backupsHref, homeHref, Route, route, token } from "./triage.js";
 import { bindThemePicker } from "./theme/picker.js";
 import { icon } from "./ui.js";
-import { onStale } from "./update.js";
 import "@timmo001/groundwork-ui/define/gw-banner.ts";
 import "@timmo001/groundwork-ui/define/gw-button.ts";
+import "@timmo001/groundwork-ui/define/gw-install-banner.ts";
 import "@timmo001/groundwork-ui/define/gw-theme-picker.ts";
+import type { GwInstallBanner } from "@timmo001/groundwork-ui/gw-install-banner.ts";
 import type { GwThemePicker } from "@timmo001/groundwork-ui/gw-theme-picker.ts";
 import "./triage-backups.js";
 import "./triage-issue.js";
@@ -132,10 +127,7 @@ export class TriageApp extends LitElement {
   @state() accessor sidebarHidden = false;
 
   /** Whether the browser can install the page as an app. */
-  @state() accessor installable = canInstall();
-
-  /** Whether the install banner has been turned down. */
-  @state() accessor installDismissed = dismissed();
+  @state() accessor installable = pwa.canInstall();
 
   /** Whether the server runs another version and reloading by itself didn't help. */
   @state() accessor stale = false;
@@ -144,24 +136,17 @@ export class TriageApp extends LitElement {
     return html`
       <gw-banner tone="warning" urgent ?open=${this.stale}>
         ${t("update.message")}
-        <gw-button slot="actions" size="small" @click=${() => location.reload()}
+        <gw-button slot="actions" size="small" @click=${update.reload}
           >${t("update.reload")}</gw-button
         >
       </gw-banner>
-      <gw-banner ?open=${this.installable && !this.installDismissed}>
-        ${t("install.message")}
-        <gw-button slot="actions" size="small" @click=${this.#install}
-          >${t("install.accept")}</gw-button
-        >
-        <gw-button
-          slot="actions"
-          size="small"
-          appearance="plain"
-          variant="neutral"
-          @click=${this.#turnDown}
-          >${t("install.dismiss")}</gw-button
-        >
-      </gw-banner>
+      <gw-install-banner
+        storage-key="triage:install-dismissed"
+        message=${t("install.message")}
+        install-label=${t("install.accept")}
+        dismiss-label=${t("install.dismiss")}
+        .pwa=${pwa}
+      ></gw-install-banner>
       <header>
         ${
           this.sidebarHidden
@@ -228,6 +213,9 @@ export class TriageApp extends LitElement {
     `;
   }
 
+  @query("gw-install-banner") accessor installBanner: GwInstallBanner | null =
+    null;
+
   @query("gw-theme-picker") accessor picker: GwThemePicker | null = null;
 
   #unbindTheme: (() => void) | undefined;
@@ -272,12 +260,8 @@ export class TriageApp extends LitElement {
   override connectedCallback() {
     super.connectedCallback();
 
-    this.#stopInstallWatch = onInstallChange(() => {
-      this.installable = canInstall();
-    });
-    onStale(() => {
-      this.stale = true;
-    });
+    window.addEventListener("gw-install-change", this.#onInstallChange);
+    window.addEventListener(staleEvent, this.#onStale);
 
     if (window.parent === window) {
       return;
@@ -303,26 +287,24 @@ export class TriageApp extends LitElement {
 
   override disconnectedCallback() {
     super.disconnectedCallback();
-    this.#stopInstallWatch?.();
+    window.removeEventListener("gw-install-change", this.#onInstallChange);
+    window.removeEventListener(staleEvent, this.#onStale);
     this.#unbindTheme?.();
     window.removeEventListener("message", this.#onHomeAssistantMessage);
   }
 
   readonly #signOut = () => registry.set(token, "");
 
-  #stopInstallWatch: (() => void) | undefined;
-
-  readonly #install = () => void install().then(() => this.#showInstall());
-
-  readonly #turnDown = () => {
-    turnDown();
-    this.#showInstall();
+  readonly #onInstallChange = () => {
+    this.installable = pwa.canInstall();
   };
 
-  #showInstall() {
-    this.installable = canInstall();
-    this.installDismissed = dismissed();
-  }
+  readonly #onStale = () => {
+    this.stale = true;
+  };
+
+  /** Through the banner, so turning the prompt down here counts there too. */
+  readonly #install = () => void this.installBanner?.install();
 }
 
 declare global {

@@ -1,4 +1,5 @@
-import { Api, Issue, Version } from "@timmo001/effect-triage";
+import { Api, Issue } from "@timmo001/effect-triage";
+import { versionMismatchStatus } from "@timmo001/groundwork-pwa/update";
 import {
   Data,
   Effect,
@@ -14,7 +15,7 @@ import { HttpApiMiddleware } from "effect/http-api";
 import { Atom, AtomHttpApi, Reactivity } from "effect/reactivity";
 import { registry } from "./AtomController.js";
 import * as env from "./env.js";
-import { mismatched, version } from "./update.js";
+import { update } from "./pwa.js";
 
 const storage = Atom.runtime(env.storage);
 
@@ -54,13 +55,11 @@ export class TriageApi extends AtomHttpApi.Service<TriageApi>()(
     // server restarting, so a page doesn't fail mid-scroll.
     transformClient: (http) =>
       http.pipe(
-        HttpClient.mapRequest(
-          HttpClientRequest.setHeader(Version.header, version),
-        ),
+        HttpClient.mapRequest(HttpClientRequest.setHeaders(update.headers)),
         HttpClient.tap((response) =>
           Effect.sync(() => {
-            if (response.status === 426) {
-              mismatched();
+            if (response.status === versionMismatchStatus) {
+              update.mismatched();
             }
           }),
         ),
@@ -552,7 +551,10 @@ export const uploadBackup = (
 
     request.open("POST", new URL("api/backups/restore", document.baseURI));
     request.setRequestHeader("content-type", "application/octet-stream");
-    request.setRequestHeader(Version.header, version);
+
+    for (const [name, value] of Object.entries(update.headers)) {
+      request.setRequestHeader(name, value);
+    }
 
     if (signedIn !== "") {
       request.setRequestHeader("authorization", `Bearer ${signedIn}`);

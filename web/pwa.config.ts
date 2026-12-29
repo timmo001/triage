@@ -16,6 +16,12 @@ export default definePwaConfig({
   colorScheme: false,
   // Triage has nothing to do with a share, so it stays out of the share sheet
   shareTarget: false,
+  // The page's own files, so the app starts offline after its first visit,
+  // before the worker has seen them fetched. The build adds the hashed script
+  // and styles
+  offline: {
+    shell: ["./", "manifest.webmanifest", "icons/icon-192.png"],
+  },
   manifest: {
     categories: ["developer tools", "utilities"],
   },

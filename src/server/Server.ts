@@ -1,5 +1,6 @@
 import { BunHttpServer } from "@effect/platform-bun";
-import { Api, Version } from "@timmo001/effect-triage";
+import { Api } from "@timmo001/effect-triage";
+import { fileResponse, versionGuard } from "@timmo001/groundwork-pwa/server";
 import {
   Deferred,
   Duration,
@@ -573,9 +574,6 @@ const RedactionsHandlers = (resolve: boolean) =>
     }),
   );
 
-/** The paths open to any version, so a page can always load its text. */
-const anyVersion = new Set(["/api/health", "/api/translations"]);
-
 /**
  * Refuses a web UI call from another version than the server's, such as a
  * page the browser kept from before the server was updated, so it reloads onto
@@ -583,27 +581,12 @@ const anyVersion = new Set(["/api/health", "/api/translations"]);
  * agents and the event streams don't send one.
  */
 const VersionGuard = HttpRouter.middleware(
-  Effect.succeed((httpEffect) =>
-    Effect.gen(function* () {
-      const request = yield* HttpServerRequest.HttpServerRequest;
-      const client = request.headers[Version.header];
-
-      if (
-        client === undefined ||
-        client === packageJson.version ||
-        anyVersion.has(new URL(request.url, "http://triage").pathname)
-      ) {
-        return yield* httpEffect;
-      }
-
-      return HttpServerResponse.jsonUnsafe(
-        {
-          message: `This page is triage ${client} and the server runs ${packageJson.version}. Reload to use the new version.`,
-          server: packageJson.version,
-          client,
-        },
-        { status: 426 },
-      );
+  Effect.succeed(
+    versionGuard({
+      app: "triage",
+      version: packageJson.version,
+      // So a page can always load its text
+      anyVersion: ["/api/health", "/api/translations"],
     }),
   ),
 ).layer;
@@ -739,15 +722,6 @@ const ingressGuard =
       ).pipe(Effect.as(HttpServerResponse.empty({ status: 403 })));
     });
 
-const contentTypes = new Map([
-  ["html", "text/html; charset=utf-8"],
-  ["js", "text/javascript; charset=utf-8"],
-  ["css", "text/css; charset=utf-8"],
-  ["svg", "image/svg+xml"],
-  ["png", "image/png"],
-  ["webmanifest", "application/manifest+json"],
-]);
-
 const { "index.html": indexWeb, ...assets } = bundleWeb();
 
 const indexHtml = indexWeb?.body ?? "";
@@ -755,18 +729,11 @@ const indexHtml = indexWeb?.body ?? "";
 /** Assets at least this big are also kept gzipped, for browsers that take it. */
 const compressFrom = 1024;
 
-const hashedHeaders = {
-  "cache-control": "public, max-age=31536000, immutable",
-  vary: "accept-encoding",
-};
-
-/** For the files that keep their names, which the browser must recheck. */
-const unhashedHeaders = {
-  "cache-control": "no-cache",
-  vary: "accept-encoding",
-};
-
-/** A file whose name carries a content hash, such as `index-r20khhep.js`. */
+/**
+ * A file whose name carries a content hash, such as `index-r20khhep.js`.
+ * Groundwork's own check passes over a hash that's all letters, which one in
+ * twenty of Bun's are, and would have the browser recheck that file.
+ */
 const isHashed = (name: string) => /-[a-z0-9]{8}\.\w+$/.test(name);
 
 /**
@@ -777,17 +744,18 @@ const isHashed = (name: string) => /-[a-z0-9]{8}\.\w+$/.test(name);
  */
 const webFiles = new Map(
   Object.entries(assets).map(([name, file]) => {
-    const contentType = contentTypes.get(name.split(".").pop() ?? "");
-    const headers = isHashed(name) ? hashedHeaders : unhashedHeaders;
+    const respond = (body: Uint8Array) =>
+      HttpServerResponse.setHeader(
+        fileResponse(name, body, { hashed: isHashed }),
+        "vary",
+        "accept-encoding",
+      );
 
     const bytes = file.base64
       ? Buffer.from(file.body, "base64")
       : new TextEncoder().encode(file.body);
 
-    const plain = HttpServerResponse.uint8Array(bytes, {
-      contentType,
-      headers,
-    });
+    const plain = respond(bytes);
 
     return [
       name,
@@ -796,10 +764,11 @@ const webFiles = new Map(
         gzipped:
           file.base64 || bytes.length < compressFrom
             ? plain
-            : HttpServerResponse.uint8Array(Bun.gzipSync(bytes), {
-                contentType,
-                headers: { ...headers, "content-encoding": "gzip" },
-              }),
+            : HttpServerResponse.setHeader(
+                respond(Bun.gzipSync(bytes)),
+                "content-encoding",
+                "gzip",
+              ),
       },
     ];
   }),
@@ -816,15 +785,12 @@ const notFound = HttpServerResponse.empty({ status: 404 });
  * sidebar.
  */
 const page = (base: string, hideSidebar?: boolean) =>
-  HttpServerResponse.text(
+  fileResponse(
+    "index.html",
     (hideSidebar === undefined
       ? indexHtml
       : indexHtml.replace("<html ", `<html data-hide-sidebar="${hideSidebar}" `)
     ).replace('<base href="/"', `<base href="${base}"`),
-    {
-      contentType: contentTypes.get("html"),
-      headers: { "cache-control": "no-cache" },
-    },
   );
 
 const rootPage = page("/");
