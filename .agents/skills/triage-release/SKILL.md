@@ -19,7 +19,7 @@ The publish workflows fail unless the release tag exactly matches every manifest
 
 Then run `mise run version:sync` to pin the client's `@timmo001/effect-triage` dependency and the Home Assistant app's `version` in `home-assistant/app/config.yaml` to it, and `bun install` to refresh `bun.lock`; CI installs with `--frozen-lockfile`. Run `mise run check`, `mise run test`, `mise run build` and `mise run build:packages` before committing.
 
-Releasing is a public, irreversible publish. Commit, push and create the release only when the user asks for each step, and use their chosen version.
+Pick the next version from the latest release: a breaking change or a feature raises the minor, a fix the patch. A breaking release, one that makes people change their setup, is agreed with the maintainer first.
 
 After the first release with the app image, check that the new `ghcr.io/timmo001/triage-app` package is public, as Home Assistant pulls it without credentials.
 

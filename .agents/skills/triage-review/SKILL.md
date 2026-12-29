@@ -7,7 +7,7 @@ compatibility: Requires mise and Bun from the triage repository root, and a syst
 
 # triage review
 
-Work through these steps in order, skipping those that don't apply, and report after each one the user asks about. Never merge, comment on, or resolve review threads without the user's say so for that change.
+Work through these steps in order, skipping those that don't apply, and report after each one the user asks about. Never comment on a pull request or its review threads without the user's say so for that change.
 
 ## 1. Find the changeset
 
@@ -36,7 +36,7 @@ Fix only what the changeset introduces:
 - Comments heavier than the surrounding code, and writing that doesn't match the repository's voice.
 - Imperative loops where a short expression reads better, and anything that breaks `AGENTS.md`.
 
-Run `mise run check`, `mise run test`, `mise run build` and `mise run build:packages`. Commit one coherent change at a time, and commit or push only when the user asked.
+Run `mise run check`, `mise run test`, `mise run build` and `mise run build:packages`. Commit one coherent change at a time.
 
 ## 4. Validate review comments
 
@@ -70,6 +70,6 @@ Report what was exercised, the results, and what couldn't be tested live and why
 
 ## 7. Finish
 
-For a pull request, report CI state (`gh pr view <n> --json mergeable,mergeStateStatus,statusCheckRollup`) and wait. Merge only when the user says so: squash is the only allowed method, with `gh pr merge <n> --squash --delete-branch`.
+For a pull request, check CI state (`gh pr view <n> --json mergeable,mergeStateStatus,statusCheckRollup`). CI must pass before a merge. Squash is the only allowed merge method, with `gh pr merge <n> --squash --delete-branch`.
 
 After a merge, switch to `main`, pull, and delete local branches whose upstream is gone or whose commits are merged. Leave branches checked out in another worktree alone.
