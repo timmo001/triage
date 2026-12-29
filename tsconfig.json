@@ -22,5 +22,5 @@
       }
     ]
   },
-  "include": ["src", "packages/*/src", "scripts"]
+  "include": ["src", "packages/*/src", "scripts", "web/*.ts"]
 }

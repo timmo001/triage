@@ -5,10 +5,12 @@ export default defineConfig({
   extends: [recommendedEffect],
   options: {
     typeAware: true,
+    typeCheck: true,
     maxWarnings: 0,
   },
   ignorePatterns: [
     ".agents/**",
+    ".claude/skills/**",
     ".opencode/**",
     "dist/**",
     "docs/**",
