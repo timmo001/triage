@@ -658,7 +658,7 @@ const mcpRoutes = mcpServer(
   allMcpOptions,
 );
 
-/** Without them for Assist on the ingress port, which nothing makes ask. */
+/** Without them for Assist on the ingress port, which has no approval step. */
 const ingressMcpRoutes = mcpServer(
   McpServer.toolkit(IssueTools).pipe(Layer.provide(IssueToolsLayer)),
   mcpOptions,

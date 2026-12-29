@@ -81,7 +81,7 @@ const ListIssues = Tool.make("list_issues", {
   .annotate(Tool.OpenWorld, false);
 
 const GetIssue = Tool.make("get_issue", {
-  description: `Read a triage issue: its kind, state and counts, the hosts it happened on, what the decision models made of it, suggested fixes, its notes and status history, the fingerprints it owns, more than one once issues are merged into it, each with the rule that brought it in, if one did (burst for the lines of one log burst, cause for a unit failure joining the crash or OOM kill behind it, systemd for systemd's errors about that unit), its latest ${Api.latestEvents} events, newest first, the warnings the same program logged most often on those hosts, and nearby: other issues on the same hosts within a minute of its latest events, which often share a cause such as a network or device going down. mergeSuggestions lists open issues that may be the same problem, by plain rules that can be wrong: read both before merging them with merge_issues, and only after asking the user. The notes say why it was resolved or muted before, and which host's event made it regress, so read them before fixing it again. Everything personal was redacted before it was stored. issue.count is how many events it has in all; read the rest with get_issue_events.`,
+  description: `Read a triage issue: its kind, state and counts, the hosts it happened on, what the decision models made of it, suggested fixes, its notes and status history, the fingerprints it owns, more than one once issues are merged into it, each with the rule that brought it in, if one did (burst for the lines of one log burst, cause for a unit failure joining the crash or OOM kill behind it, systemd for systemd's errors about that unit), its latest ${Api.latestEvents} events, newest first, the warnings the same program logged most often on those hosts, and nearby: other issues on the same hosts within a minute of its latest events, which often share a cause such as a network or device going down. mergeSuggestions lists open issues that may be the same problem, by plain rules that can be wrong: read both before merging them with merge_issues. The notes say why it was resolved or muted before, and which host's event made it regress, so read them before fixing it again. Everything personal was redacted before it was stored. issue.count is how many events it has in all; read the rest with get_issue_events.`,
   parameters: Schema.Struct({ issue: IssueParameter }),
   success: Api.IssueReview,
   failure: IssueToolError,
@@ -148,7 +148,7 @@ const NoteParameter = Api.NoteText.annotate({
 });
 
 const SetIssueStatus = Tool.make("set_issue_status", {
-  description: `Resolve, mute or reopen a triage issue, like its page's buttons, with a note on why. Resolve it once it's fixed on every host in get_issue's hosts, after asking the user: if it happens again it opens as regressed. Mute it to stop decision and language models looking at it however often it happens. Reopen a resolved or muted issue with open.`,
+  description: `Resolve, mute or reopen a triage issue, like its page's buttons, with a note on why. Resolve it once it's fixed on every host in get_issue's hosts: if it happens again it opens as regressed. Mute it to stop decision and language models looking at it however often it happens. Reopen a resolved or muted issue with open.`,
   parameters: Schema.Struct({
     issue: IssueParameter,
     status: Issue.Status.annotate({
@@ -196,7 +196,7 @@ const LabelIssue = Tool.make("label_issue", {
   .annotate(Tool.OpenWorld, false);
 
 const MergeIssues = Tool.make("merge_issues", {
-  description: `Merge triage issues that are the same problem into one, such as the same crash with different frames, or a unit failure and the crash behind it. Only after asking the user: show them the issues and why you think they're the same, since a wrong merge mixes their events and statuses. The issue seen first is kept, and the others' IDs and links lead to it. It's muted if any of them was, open if any was and resolved otherwise. Some come together by rule already: a unit failure with the crash or OOM kill behind it, and the lines of one log burst. Split a fingerprint back out, merged by hand or by rule, with triage unmerge or the issue's page.`,
+  description: `Merge triage issues that are the same problem into one, such as the same crash with different frames, or a unit failure and the crash behind it. Read each one first, since a wrong merge mixes their events and statuses. The issue seen first is kept, and the others' IDs and links lead to it. It's muted if any of them was, open if any was and resolved otherwise. Some come together by rule already: a unit failure with the crash or OOM kill behind it, and the lines of one log burst. Split a fingerprint back out, merged by hand or by rule, with triage unmerge or the issue's page.`,
   parameters: Schema.Struct({
     issues: Schema.Array(IssueParameter).annotate({
       description: "At least two issues to merge",
@@ -212,7 +212,7 @@ const MergeIssues = Tool.make("merge_issues", {
   .annotate(Tool.OpenWorld, false);
 
 const deleteWarning =
-  "Only after asking the user: show them what will be deleted and why, since deleting can't be undone, and kept backups still hold copies. To hide noise that keeps happening, mute the issue instead.";
+  "Only for what shouldn't be kept, such as test events or something personal: deleting can't be undone, and kept backups still hold copies. To hide noise that keeps happening, mute the issue instead.";
 
 const DeleteIssue = Tool.make("delete_issue", {
   description: `Delete a triage issue for good, with its events, decisions, suggested fixes, notes and label, such as a test event's or one that should never have been kept. The same fault afterwards starts a new issue. ${deleteWarning}`,
@@ -263,12 +263,12 @@ export const IssueTools = Toolkit.make(
 );
 
 /**
- * The tools that delete for good, apart so they can be left out where
- * nothing makes an agent ask first.
+ * The tools that delete for good, apart so Home Assistant doesn't get them:
+ * its conversation agents have no approval step.
  */
 export const DeleteTools = Toolkit.make(DeleteIssue, DeleteIssueEvents);
 
-/** Every tool, for agents whose host asks before a destructive one. */
+/** Every tool, for agents anywhere but Home Assistant. */
 export const AllIssueTools = Toolkit.merge(IssueTools, DeleteTools);
 
 const toIssueToolError = (error: { readonly message: string }) =>
@@ -418,7 +418,7 @@ export const mcpOptions = {
   name: "triage",
   version: packageJson.version,
   instructions:
-    "Read crashes and errors triage collected from your machines. Find issues with list_issues, or pass get_issue an issue ID or a link to the issue's page, then page through its events with get_issue_events. find_similar_issues shows how issues like it were fixed, and an issue's notes say why it was resolved or muted before. Once you've fixed an issue, ask the user before resolving it with set_issue_status, with a note on what fixed it and the hosts it's in place on, and before merging issues with merge_issues. The triage-resolve skill has the full steps.",
+    "Read crashes and errors triage collected from your machines. Find issues with list_issues, or pass get_issue an issue ID or a link to the issue's page, then page through its events with get_issue_events. find_similar_issues shows how issues like it were fixed, and an issue's notes say why it was resolved or muted before. Once an issue is fixed on every host it happened on, resolve it with set_issue_status, with a note on what fixed it and the hosts it's in place on. Merge issues that are the same problem with merge_issues, once you've read them all. The triage-resolve skill has the full steps.",
   protocols: [
     McpProtocol.v2026_07_28,
     McpProtocol.v2025_11_25,
@@ -436,5 +436,5 @@ export const AllIssueToolsLayer = Layer.mergeAll(
 /** For the transports that have the delete tools too. */
 export const allMcpOptions = {
   ...mcpOptions,
-  instructions: `${mcpOptions.instructions} delete_issue and delete_issue_events delete for good: only after asking the user, and only for what shouldn't be kept, not to tidy away noise, which muting does.`,
+  instructions: `${mcpOptions.instructions} delete_issue and delete_issue_events delete for good: only for what shouldn't be kept, not to tidy away noise, which muting does.`,
 };

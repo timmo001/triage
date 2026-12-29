@@ -42,11 +42,11 @@ Read it with `get_issue` before deciding it's the one you fixed:
 
 ## Check every host
 
-Each host in `get_issue`'s `hosts` needs the fix. Check the ones you can reach: the commit is pulled or deployed (`dot update` run, for example), the package is at the fixed version (`pacman -Q <package>`), and the unit or program now runs cleanly. Ask the user about the hosts you can't reach.
+Each host in `get_issue`'s `hosts` needs the fix. Check the ones you can reach: the commit is pulled or deployed (`dot update` run, for example), the package is at the fixed version (`pacman -Q <package>`), and the unit or program now runs cleanly. For a host you can't reach, leave the issue open, with an `add_issue_note` saying where the fix is in place and which host is left.
 
-## Ask, then resolve
+## Resolve
 
-Ask the user once, listing each issue with its title, the status you propose and the note. Then call `set_issue_status` for each.
+Call `set_issue_status` for each confirmed match that's fixed on every host. When you report the fix, list the issues you resolved, with their titles and notes.
 
 The note says what fixed it and where, so if it comes back anyone can check whether the fix reached that host:
 
@@ -56,7 +56,7 @@ Fixed in timmo001/dotfiles a1b2c3d: the unit waited for the notification daemon 
 
 Use the commit, or the package and version when it ships as a package, and the hosts it's in place on.
 
-- If a unit failure and a crash are the same problem, ask before merging them with `merge_issues`.
+- Merge a unit failure and a crash with `merge_issues` once you've read both and they're the same problem.
 - Failures caused by building or testing the fix are resolved with it, with a note saying so, so they reopen as regressed if they happen again.
 - Mute only noise that will keep happening and can't be fixed, with a note on why. Label issues with `label_issue` when it's clear whether they're worth fixing or noise.
 

@@ -101,7 +101,7 @@ triage delete <issue> --host <host>                 # an issue's events from a h
 triage delete <issue> --host <host> --event <id>    # one event, its ID from triage events
 ```
 
-The issue page has the same three as buttons, and ticked issues can be deleted from the list. Each asks first. Agents have [tools for it](/agents) too, and ask you every time.
+The issue page has the same three as buttons, and ticked issues can be deleted from the list. Each asks first. Agents have [tools for it](/agents) too, and don't ask unless you [set that up](/agents#approval).
 
 Deleting an issue takes its events, fingerprints, decisions, suggested fixes, notes and label, and everything merged into it. Its links stop working. [Warnings](#in-a-browser) from its program go once no other issue has that program. If the same thing happens again, it starts a new issue.
 

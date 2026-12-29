@@ -12,7 +12,6 @@ export const ManifestTool = Schema.Struct({
   argv: Schema.Array(Schema.String),
   description: Schema.String,
   access: Schema.Literals(["read", "write"]),
-  alwaysAsk: Schema.Boolean,
   pinned: Schema.Boolean,
   timeoutMillis: Schema.Int,
   json: Schema.Boolean,

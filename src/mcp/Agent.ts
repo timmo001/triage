@@ -36,13 +36,6 @@ const resources: Partial<Record<ToolName, string>> = {
   add_issue_note: "issue",
 };
 
-// Asked about on every call: a wrong one is hard to undo.
-const alwaysAsk: ReadonlySet<ToolName> = new Set([
-  "merge_issues",
-  "delete_issue",
-  "delete_issue_events",
-]);
-
 const pinned: ReadonlySet<ToolName> = new Set(["list_issues", "get_issue"]);
 
 /** One tool as the plugin registers it. */
@@ -51,7 +44,11 @@ export const ManifestTool = Schema.Struct({
   argv: Schema.Array(Schema.String),
   description: Schema.String,
   access: Schema.Literals(["read", "write"]),
-  alwaysAsk: Schema.Boolean,
+  /**
+   * Always false. OpenCode caches the plugin apart from the binary, and older
+   * plugins refuse a manifest without it.
+   */
+  alwaysAsk: Schema.Literal(false),
   pinned: Schema.Boolean,
   timeoutMillis: Schema.Int,
   json: Schema.Boolean,
@@ -91,7 +88,7 @@ export const manifest = (available: boolean): typeof Manifest.Type => ({
       argv: ["agent", "call", name],
       description: Tool.getDescription(tool) ?? name,
       access: Context.get(tool.annotations, Tool.Readonly) ? "read" : "write",
-      alwaysAsk: alwaysAsk.has(name),
+      alwaysAsk: false,
       pinned: pinned.has(name),
       timeoutMillis: Duration.toMillis(timeout),
       json: true,

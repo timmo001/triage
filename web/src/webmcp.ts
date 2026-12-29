@@ -1,7 +1,7 @@
 /**
  * The web UI's WebMCP tools: `filter-issues` and `open-issue`, which change
  * what the user is looking at. Resolving, muting and merging stay in the MCP
- * server, which asks the user first. The theme tools come from `pageTheme`.
+ * server. The theme tools come from `pageTheme`.
  * Nothing registers in a browser without `document.modelContext`.
  */
 import type {

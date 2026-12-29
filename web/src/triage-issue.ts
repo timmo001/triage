@@ -170,7 +170,7 @@ const quoted = (review: Api.IssueReview) =>
 
 /** What to paste into an agent so it reads the issue through triage's MCP server. */
 const agentMessage = (issue: Issue.Issue) =>
-  `Triage issue ${issue.id}, ${issue.title}: ${location.href}\n\nRead it, its notes and all its events with the triage MCP server's get_issue and get_issue_events tools, and see how similar issues were fixed with find_similar_issues. Once it's fixed on every host it happened on, ask me whether to resolve it with set_issue_status, with a note on what fixed it.`;
+  `Triage issue ${issue.id}, ${issue.title}: ${location.href}\n\nRead it, its notes and all its events with the triage MCP server's get_issue and get_issue_events tools, and see how similar issues were fixed with find_similar_issues. Once it's fixed on every host it happened on, resolve it with set_issue_status, with a note on what fixed it.`;
 
 @customElement("triage-issue")
 export class TriageIssue extends LitElement {
