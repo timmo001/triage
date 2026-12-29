@@ -618,7 +618,9 @@ const decide = Command.make(
         const triager = yield* Triager;
 
         return yield* triager.decide(input.limit);
-      }).pipe(Effect.provide(triagerLayer(input))),
+      }).pipe(Effect.provide(triagerLayer(input)), (effect) =>
+        input.json ? Effect.provide(effect, agentLogger) : effect,
+      ),
     );
 
     if (input.json) {

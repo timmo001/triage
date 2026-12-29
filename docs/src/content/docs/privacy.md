@@ -62,7 +62,7 @@ Redaction is pattern based, so it can miss something unusual. Run `triage collec
 | Language models, with `TRIAGE_SUGGEST` or `triage suggest` | The language model API you choose | The same description, plus the unit or Home Assistant integration, its logged lines and the program's 5 most frequent warnings |
 | Agents, through the [MCP server](/agents) | The agent you connect | An issue's redacted events and warnings, the names hosts were enrolled with, decisions and suggestions |
 
-The description an issue sends is its kind, title and event count, up to 3 distinct messages and, for crashes, the top 5 stack frames. Messages and logged lines are cut at 300 characters. It never includes host names, event IDs or timestamps.
+The description an issue sends is its kind, title and event count, up to 3 distinct messages and, for crashes, the top 5 stack frames. The title, messages, stack frames and logged lines are each cut at 300 characters. It never includes host names, event IDs or timestamps.
 
 Nothing is sent to a model unless you turn decide or suggest on, or run `triage decide` or `triage suggest` yourself, and the automatic runs stop at their daily limits. With models on your own network, such as Ollaya or Ollama on a [worker](/setup/workers), nothing leaves your network at all. See [Choices](/choices) for where each option sends data.
 

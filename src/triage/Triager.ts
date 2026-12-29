@@ -10,11 +10,13 @@ import {
   type Duration,
   Effect,
   Layer,
+  Option,
+  Predicate,
   Schedule,
   Schema,
   type Types,
 } from "effect";
-import { Decision, DecisionModel } from "effect/ai";
+import { type AiError, Decision, DecisionModel } from "effect/ai";
 import { FetchHttpClient } from "effect/http";
 import type { LabelledDecision } from "../store/Store.js";
 import { revealed } from "./internal.js";
@@ -53,7 +55,10 @@ export const agreement = (
   return [...byModel.values()];
 };
 
-/** The longest message sent to the model, so a state fits in about 1k tokens. */
+/**
+ * The longest title, message or crash frame sent to the model, so a state fits
+ * in about 1k tokens.
+ */
 const maxMessage = 300;
 
 /** How many distinct messages and crash frames describe an issue. */
@@ -107,7 +112,10 @@ export interface Decided {
 }
 
 const frame = (frame: Event.Frame) =>
-  [frame.function, frame.module].filter((part) => part !== undefined).join(" ");
+  [frame.function, frame.module]
+    .filter((part) => part !== undefined)
+    .join(" ")
+    .slice(0, maxMessage);
 
 /** Describe an issue from its stored, redacted events, never raw journal fields. */
 export const toState = (
@@ -122,7 +130,7 @@ export const toState = (
 
   const described: Types.Mutable<typeof State.Type.issue> = {
     kind: issue.kind,
-    title: issue.title,
+    title: issue.title.slice(0, maxMessage),
     events: issue.count,
     messages,
   };
@@ -147,7 +155,8 @@ export class Triager extends Context.Service<
   {
     /**
      * Decide on issues the model hasn't seen yet, most recently seen first,
-     * within the daily limit where the answers are kept.
+     * within the daily limit where the answers are kept. An issue the model's
+     * API rejects is logged and skipped, then left out until a restart.
      */
     decide(
       limit: number,
@@ -179,10 +188,11 @@ export class Triager extends Context.Service<
         const work = yield* Work;
         const decisions = yield* DecisionModel.DecisionModel;
         const name = `${options.provider}/${options.model}`;
+        const rejected = new Set<string>();
 
         return Triager.of({
           decide: (limit) =>
-            decideAll(work, decisions, name, limit, options.reveal),
+            decideAll(work, decisions, name, limit, options.reveal, rejected),
         });
       }),
     ).pipe(
@@ -250,14 +260,31 @@ const decisionModel = (options: {
         ),
       );
 
+/**
+ * Whether the API refused what one issue's request holds, such as a state too
+ * long for the model. An unknown model is an `InvalidRequestError` too, with a
+ * 404, but would fail for every issue.
+ */
+const isRejection = ({ reason }: AiError.AiError) =>
+  Predicate.isTagged(reason, "InvalidRequestError") &&
+  reason.http?.response?.status === 422;
+
+/** Decide on up to `limit` issues, adding those the API rejects to `rejected`. */
 const decideAll = Effect.fnUntraced(function* (
   work: Work["Service"],
   decisions: DecisionModel.DecisionModel,
   name: string,
   limit: number,
   reveal: boolean,
+  rejected: Set<string>,
 ) {
-  const issues = yield* work.toDecide(name, limit);
+  // Rejected issues stay undecided, so ask for enough to get past them.
+  const undecided = yield* work.toDecide(name, limit + rejected.size);
+
+  const issues = undecided
+    .filter(({ issue }) => !rejected.has(issue.id))
+    .slice(0, limit);
+
   const decided: Array<Decided> = [];
 
   for (const { issue, events } of issues) {
@@ -265,9 +292,24 @@ const decideAll = Effect.fnUntraced(function* (
       ? yield* revealed(work, issue, events)
       : { issue, events };
 
-    const { answers } = yield* decisions.decide(Questions, {
-      input: toState(shown.issue, shown.events),
-    });
+    const response = yield* decisions
+      .decide(Questions, { input: toState(shown.issue, shown.events) })
+      .pipe(
+        Effect.asSome,
+        Effect.catchIf(isRejection, (error) =>
+          Effect.logWarning(
+            `Skipping issue ${issue.id}, which the decision model rejected: ${error.message}`,
+          ).pipe(Effect.as(Option.none())),
+        ),
+      );
+
+    if (Option.isNone(response)) {
+      rejected.add(issue.id);
+
+      continue;
+    }
+
+    const { answers } = response.value;
 
     yield* work.saveDecision({
       issueId: issue.id,

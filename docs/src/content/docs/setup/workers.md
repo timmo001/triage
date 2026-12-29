@@ -36,7 +36,7 @@ It runs `triage work`, which decides on new issues every 5 minutes with `TRIAGE_
 
 The server's daily limits, `TRIAGE_DECIDE_DAILY` and `TRIAGE_SUGGEST_DAILY`, cover the server and every worker together, so adding workers doesn't raise them. When a worker is off, nothing queues up: the next one to run picks up the same issues.
 
-If the server or a model can't be reached, the worker logs a warning and tries again next time.
+If the server or a model can't be reached, the worker logs a warning and tries again next time. If the decision model rejects one issue, the worker logs a warning with the issue's ID and carries on with the rest, and doesn't ask about that issue again until it restarts.
 
 ## On the server instead
 
