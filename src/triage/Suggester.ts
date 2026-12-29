@@ -16,6 +16,7 @@ import { FetchHttpClient } from "effect/http";
 import { IssueNotFound } from "../store/Store.js";
 import { clear, toState } from "./Triager.js";
 import { revealed } from "./internal.js";
+import { correctUserUnit, unitCommands } from "./unitCommands.js";
 import { Work } from "./Work.js";
 
 /**
@@ -40,7 +41,7 @@ const instructions = `You help someone fix a crash or error on their own Linux m
 
 Reply in Markdown, in under 250 words:
 1. The most likely cause, in one or two sentences.
-2. Numbered steps to confirm and fix it, with the exact commands to run. For user units, use \`systemctl --user\` and \`journalctl --user-unit\`.
+2. Numbered steps to confirm and fix it, with the exact commands to run. For the issue's unit, write them as in \`commands\`. Without \`commands\`, use \`systemctl --user\` and \`journalctl --user\` when the scope is user.
 
 Some issues are Home Assistant Core's own errors, which come with the integration that logged them. For those, the steps happen in Home Assistant rather than with \`systemctl\` or \`journalctl\`: the integration's settings, the device or service it connects to, and its documentation. When the message doesn't say what went wrong, such as an update coordinator's "Unable to retrieve data after 5 consecutive update failures", the cause was only logged at debug level. Say so, and tell them to turn on debug logging for the integration from its page under Settings > Devices & services, or with the \`logger.set_level\` action for \`homeassistant.components.<domain>\`, then wait for it to happen again.
 
@@ -265,9 +266,9 @@ const maxBreadcrumb = 300;
 const maxWarnings = 5;
 
 /**
- * The decision models' description of an issue, plus its unit or Home
- * Assistant integration, the lines logged before the latest event that has
- * them, and the warnings its program logged most often.
+ * The decision models' description of an issue, plus its unit and the commands
+ * for it or its Home Assistant integration, the lines logged before the latest
+ * event that has them, and the warnings its program logged most often.
  */
 const describe = ({
   issue,
@@ -287,6 +288,10 @@ const describe = ({
       ...state.issue,
       ...(unit?.unit !== undefined && { unit: unit.unit }),
       ...(unit?.scope !== undefined && { scope: unit.scope }),
+      ...(unit?.unit !== undefined &&
+        unit.scope !== undefined && {
+          commands: unitCommands(unit.unit, unit.scope),
+        }),
       ...(integration !== undefined && {
         homeAssistantIntegration: integration,
       }),
@@ -318,11 +323,15 @@ const suggestFor = Effect.fnUntraced(function* (
     ? { ...(yield* revealed(work, issue, events)), warnings }
     : detail;
 
+  const described = describe(shown);
+
   const response = yield* model.generateText({
-    prompt: Prompt.make(JSON.stringify(describe(shown), null, 2)).pipe(
+    prompt: Prompt.make(JSON.stringify(described, null, 2)).pipe(
       Prompt.setSystem(instructions),
     ),
   });
+
+  const text = correctUserUnit(response.text, described.issue);
 
   const evidence = events.map(({ host, id, timestamp }) => ({
     host,
@@ -334,9 +343,9 @@ const suggestFor = Effect.fnUntraced(function* (
     issueId: issue.id,
     model: name,
     issueCount: issue.count,
-    text: response.text,
+    text,
     evidence: JSON.stringify(evidence.map(({ host, id }) => ({ host, id }))),
   });
 
-  return { issue, model: name, text: response.text, evidence };
+  return { issue, model: name, text, evidence };
 });
