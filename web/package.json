@@ -15,7 +15,7 @@
     "@tanstack/lit-virtual": "3.16.4",
     "@timmo001/effect-triage": "workspace:*",
     "@timmo001/groundwork-pwa": "0.115.2",
-    "@timmo001/groundwork-tokens": "0.115.1",
+    "@timmo001/groundwork-tokens": "0.115.2",
     "@timmo001/groundwork-ui": "0.115.1",
     "dompurify": "3.5.2",
     "effect": "4.2.2",
