@@ -3093,6 +3093,63 @@ export class Store extends Context.Service<
     }
 
     /**
+     * An unused ID for a fingerprint starting an issue: its natural ID when
+     * free, otherwise salted until neither `issues`, `issue_redirects` nor
+     * `reserved` holds it. Redirects to `reclaimFrom` stay free to reclaim.
+     */
+    const freeIssueId = Effect.fnUntraced(function* (
+      fingerprint: string,
+      options: {
+        readonly reserved?: ReadonlySet<string>;
+        readonly reclaimFrom?: string;
+      } = {},
+    ) {
+      const taken = Effect.fnUntraced(function* (id: string) {
+        if (options.reserved?.has(id) === true) {
+          return true;
+        }
+
+        const rows =
+          options.reclaimFrom === undefined
+            ? yield* sql`
+                SELECT 1 FROM issues WHERE id = ${id}
+                UNION ALL
+                SELECT 1 FROM issue_redirects WHERE id = ${id}
+                LIMIT 1
+              `
+            : yield* sql`
+                SELECT 1 FROM issues WHERE id = ${id}
+                UNION ALL
+                SELECT 1 FROM issue_redirects
+                WHERE id = ${id} AND issue_id != ${options.reclaimFrom}
+                LIMIT 1
+              `;
+
+        return rows.length > 0;
+      });
+
+      const natural = Fingerprint.issueId(fingerprint);
+
+      if (!(yield* taken(natural))) {
+        return natural;
+      }
+
+      const now = yield* Clock.currentTimeMillis;
+
+      for (let attempt = 0; ; attempt++) {
+        const id = Fingerprint.issueId(
+          attempt === 0
+            ? `${fingerprint}|${now}`
+            : `${fingerprint}|${now}|${attempt}`,
+        );
+
+        if (!(yield* taken(id))) {
+          return id;
+        }
+      }
+    });
+
+    /**
      * Store events a batch at a time: one lookup of their fingerprints'
      * issues, one insert of the issues they start, one of the events
      * themselves, and an update per issue they add to, rather than three or
@@ -3136,11 +3193,38 @@ export class Store extends Context.Service<
           }
         }
 
+        // Natural IDs already taken by another issue or a redirect, so a
+        // fingerprint freed by deleting or unmerging starts an issue of its
+        // own instead of colliding with an existing one.
+        const taken = new Set<string>();
+
+        for (const ids of chunks([
+          ...new Set(
+            pairs.flatMap(({ issue }) =>
+              owners.has(issue.fingerprint) ? [] : [issue.id],
+            ),
+          ),
+        ])) {
+          const rows = yield* sql<{ id: string }>`
+            SELECT id FROM issues WHERE ${sql.in("id", ids)}
+            UNION
+            SELECT id FROM issue_redirects WHERE ${sql.in("id", ids)}
+          `;
+
+          for (const row of rows) {
+            taken.add(row.id);
+          }
+        }
+
         // The issues the batch starts, from the first event with each new
         // fingerprint, and the new fingerprints a log burst brings into the
         // issue of its first line. Lines go oldest first, so each looks back
         // only at those before it.
-        const started = new Map<string, Issue.Issue>();
+        const started = new Map<
+          string,
+          { readonly id: string; readonly issue: Issue.Issue }
+        >();
+
         const joined = new Map<string, Owner>();
 
         const issueOf = (fingerprint: string) =>
@@ -3182,7 +3266,12 @@ export class Store extends Context.Service<
           const leader = yield* burstIssue(event, earlier);
 
           if (leader === undefined) {
-            started.set(issue.fingerprint, issue);
+            const id = taken.has(issue.id)
+              ? yield* freeIssueId(issue.fingerprint, { reserved: taken })
+              : issue.id;
+
+            taken.add(id);
+            started.set(issue.fingerprint, { id, issue });
             continue;
           }
 
@@ -3201,8 +3290,8 @@ export class Store extends Context.Service<
         for (const batch of chunks([...started.values()])) {
           yield* sql`
           INSERT INTO issues ${sql.insert(
-            Arr.map(batch, (issue) => ({
-              id: issue.id,
+            Arr.map(batch, ({ id, issue }) => ({
+              id,
               fingerprint: issue.fingerprint,
               kind: issue.kind,
               title: issue.title,
@@ -3211,14 +3300,13 @@ export class Store extends Context.Service<
               count: 0,
             })),
           )}
-          ON CONFLICT (id) DO NOTHING
         `;
 
           yield* sql`
           INSERT INTO issue_fingerprints ${sql.insert(
-            Arr.map(batch, (issue) => ({
+            Arr.map(batch, ({ id, issue }) => ({
               fingerprint: issue.fingerprint,
-              issue_id: issue.id,
+              issue_id: id,
             })),
           )}
         `;
@@ -3234,9 +3322,9 @@ export class Store extends Context.Service<
           yield* sql`INSERT INTO issue_fingerprints ${sql.insert(batch)}`;
         }
 
-        for (const issue of started.values()) {
+        for (const { id, issue } of started.values()) {
           owners.set(issue.fingerprint, {
-            issueId: issue.id,
+            issueId: id,
             status: "open",
             resolvedAt: null,
           });
@@ -4764,15 +4852,7 @@ export class Store extends Context.Service<
         readonly regressed_at: number | null;
       },
     ) {
-      const natural = Fingerprint.issueId(fingerprint);
-      const taken = yield* sql`SELECT 1 FROM issues WHERE id = ${natural}`;
-
-      const id =
-        taken.length === 0
-          ? natural
-          : Fingerprint.issueId(
-              `${fingerprint}|${yield* Clock.currentTimeMillis}`,
-            );
+      const id = yield* freeIssueId(fingerprint, { reclaimFrom: source.id });
 
       const started = Option.map(
         yield* latestEvent({ id: source.id, fingerprint }),
