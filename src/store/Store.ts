@@ -5325,11 +5325,12 @@ export class Store extends Context.Service<
     });
 
     /**
-     * Delete the suggested fixes an issue has that were based on any of the
-     * events `where` picks, since their text can quote them. Run it first.
+     * Delete the suggested fixes based on any of the events `where` picks,
+     * since their text can quote them, whichever issue has them: unmerging
+     * leaves a fix behind when its events go. Run it first.
      */
-    const deleteSuggestionsOn = (id: string, where: Statement.Fragment) => sql`
-      DELETE FROM suggestions WHERE issue_id = ${id} AND EXISTS (
+    const deleteSuggestionsOn = (where: Statement.Fragment) => sql`
+      DELETE FROM suggestions WHERE EXISTS (
         SELECT 1 FROM json_each(suggestions.evidence) AS used
         JOIN events
           ON events.host = json_extract(used.value, '$.host')
@@ -5342,6 +5343,7 @@ export class Store extends Context.Service<
       function* (issueId: string) {
         const count = yield* deletable(issueId);
 
+        yield* deleteSuggestionsOn(sql`events.issue_id = ${issueId}`);
         yield* removeIssue(issueId);
 
         return count;
@@ -5358,7 +5360,7 @@ export class Store extends Context.Service<
 
         const event = sql`events.issue_id = ${issueId} AND events.host = ${host} AND events.id = ${eventId}`;
 
-        yield* deleteSuggestionsOn(issueId, event);
+        yield* deleteSuggestionsOn(event);
 
         const [deleted] = yield* sql<{ fingerprint: string }>`
           DELETE FROM events WHERE ${event} RETURNING fingerprint
@@ -5388,7 +5390,7 @@ export class Store extends Context.Service<
 
         const events = sql`events.issue_id = ${issueId} AND events.host = ${host}`;
 
-        yield* deleteSuggestionsOn(issueId, events);
+        yield* deleteSuggestionsOn(events);
 
         const stored = yield* sql<{ fingerprint: string }>`
           DELETE FROM events WHERE ${events} RETURNING fingerprint
