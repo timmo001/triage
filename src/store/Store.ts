@@ -5301,10 +5301,20 @@ export class Store extends Context.Service<
         `;
 
         if (freed.length > 0) {
-          yield* sql`
+          const redirected = yield* sql<{ id: string }>`
             DELETE FROM issue_redirects
             WHERE id = ${Fingerprint.issueId(fingerprint)} AND issue_id = ${id}
+            RETURNING id
           `;
+
+          // Nothing leads from the merged issue's ID any more, so its
+          // suggestions go too
+          for (const { id: gone } of redirected) {
+            yield* sql`
+              DELETE FROM merge_suggestions
+              WHERE issue_a = ${gone} OR issue_b = ${gone}
+            `;
+          }
         }
       }
 
