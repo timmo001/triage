@@ -5285,49 +5285,11 @@ export class Store extends Context.Service<
       yield* sql`DELETE FROM warnings WHERE ${orphaned}`;
     });
 
-    /**
-     * Delete an issue with everything only it had. `lost` are the fingerprints
-     * of any of its events already deleted.
-     */
-    const removeIssue = Effect.fnUntraced(function* (
-      id: string,
-      lost: ReadonlyArray<string> = [],
-    ) {
-      const rows = yield* sql<{ fingerprint: string }>`
-        SELECT fingerprint FROM events WHERE issue_id = ${id}
-        UNION
-        SELECT fingerprint FROM event_tallies WHERE issue_id = ${id}
-      `;
-
-      const held = [...lost, ...rows.map((row) => row.fingerprint)];
-      const owned = yield* deleteRows(id);
-      const emptied = yield* deleteEmptied(held);
-
-      yield* deleteWarnings([...held, ...owned, ...emptied]);
-    });
-
-    /**
-     * Settle an issue after some of its events were deleted, from the
-     * fingerprints they had, and delete it when none are left. Returns whether
-     * it was.
-     */
-    const settleIssue = Effect.fnUntraced(function* (
+    /** Free each of an issue's fingerprints in `lost` that it has no events of. */
+    const freeFingerprints = Effect.fnUntraced(function* (
       id: string,
       lost: ReadonlyArray<string>,
     ) {
-      yield* recountIssue(id);
-
-      const [issue] = yield* sql<{ count: number }>`
-        SELECT count FROM issues WHERE id = ${id}
-      `;
-
-      if (issue?.count === 0) {
-        yield* removeIssue(id, lost);
-
-        return true;
-      }
-
-      // Free each fingerprint that lost its last event here
       for (const fingerprint of lost) {
         const freed = yield* sql`
           DELETE FROM issue_fingerprints
@@ -5362,9 +5324,88 @@ export class Store extends Context.Service<
           }
         }
       }
+    });
 
+    /**
+     * Free the fingerprints in `lost` that no issue has events of any more from
+     * the issues that own them, as a rule had joined their last ones to the
+     * issue they were deleted from. Run it after `deleteEmptied`.
+     */
+    const freeElsewhere = Effect.fnUntraced(function* (
+      lost: ReadonlyArray<string>,
+    ) {
+      const freed = new Map<string, Array<string>>();
+
+      for (const chunk of chunks(lost)) {
+        const owners = yield* sql<{ fingerprint: string; issue_id: string }>`
+          SELECT fingerprint, issue_id FROM issue_fingerprints
+          WHERE ${sql.in("fingerprint", chunk)}
+            AND fingerprint NOT IN (SELECT fingerprint FROM events)
+            AND fingerprint NOT IN (SELECT fingerprint FROM event_tallies)
+        `;
+
+        for (const { fingerprint, issue_id } of owners) {
+          freed.set(issue_id, [...(freed.get(issue_id) ?? []), fingerprint]);
+        }
+      }
+
+      for (const [id, fingerprints] of freed) {
+        yield* freeFingerprints(id, fingerprints);
+        // Its title can come from the events that went
+        yield* retitle(id);
+      }
+    });
+
+    /**
+     * Delete an issue with everything only it had. `lost` are the fingerprints
+     * of any of its events already deleted.
+     */
+    const removeIssue = Effect.fnUntraced(function* (
+      id: string,
+      lost: ReadonlyArray<string> = [],
+    ) {
+      const rows = yield* sql<{ fingerprint: string }>`
+        SELECT fingerprint FROM events WHERE issue_id = ${id}
+        UNION
+        SELECT fingerprint FROM event_tallies WHERE issue_id = ${id}
+      `;
+
+      const held = [...lost, ...rows.map((row) => row.fingerprint)];
+      const owned = yield* deleteRows(id);
+      const emptied = yield* deleteEmptied(held);
+
+      yield* freeElsewhere(held);
+      yield* deleteWarnings([...held, ...owned, ...emptied]);
+    });
+
+    /**
+     * Settle an issue after some of its events were deleted, from the
+     * fingerprints they had, and delete it when none are left. Returns whether
+     * it was.
+     */
+    const settleIssue = Effect.fnUntraced(function* (
+      id: string,
+      lost: ReadonlyArray<string>,
+    ) {
+      yield* recountIssue(id);
+
+      const [issue] = yield* sql<{ count: number }>`
+        SELECT count FROM issues WHERE id = ${id}
+      `;
+
+      if (issue?.count === 0) {
+        yield* removeIssue(id, lost);
+
+        return true;
+      }
+
+      yield* freeFingerprints(id, lost);
       yield* retitle(id);
-      yield* deleteWarnings([...lost, ...(yield* deleteEmptied(lost))]);
+
+      const emptied = yield* deleteEmptied(lost);
+
+      yield* freeElsewhere(lost);
+      yield* deleteWarnings([...lost, ...emptied]);
 
       return false;
     });
@@ -5400,6 +5441,9 @@ export class Store extends Context.Service<
       sql.withTransaction,
       Effect.tap(() => clearDeleted),
       Effect.catchTag("SqlError", toStoreError),
+      Effect.catchTag("SchemaError", (cause) =>
+        Effect.fail(new StoreError({ cause })),
+      ),
     );
 
     const deleteEvent = Effect.fn("Store.deleteEvent")(
