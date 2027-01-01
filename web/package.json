@@ -17,7 +17,7 @@
     "@timmo001/groundwork-pwa": "0.120.0",
     "@timmo001/groundwork-tokens": "0.120.0",
     "@timmo001/groundwork-ui": "0.120.0",
-    "dompurify": "3.5.2",
+    "dompurify": "3.5.3",
     "effect": "4.2.3",
     "lit": "3.3.3",
     "marked": "18.4.5"
