@@ -4938,8 +4938,10 @@ export class Store extends Context.Service<
     /**
      * Send the events a rule joined to an issue, with this fingerprint, back
      * to the fingerprint's own issue, starting it again if it was deleted, and
-     * keep the rule from joining them to it again. Returns that issue's ID, or
-     * none when no rule joined any.
+     * keep the rule from joining them to it again. Deletes the source when that
+     * leaves it nothing, or its title and ID would stay where nobody can reach
+     * them. Returns the fingerprint's issue's ID, or none when no rule joined
+     * any.
      */
     const unjoin = Effect.fnUntraced(function* (
       source: typeof IssueRow.Type,
@@ -5011,19 +5013,33 @@ export class Store extends Context.Service<
       const now = yield* Clock.currentTimeMillis;
 
       yield* insertNote({
-        issueId: source.id,
-        createdAt: now,
-        by,
-        status: null,
-        text: `Unmerged ${id}`,
-      });
-      yield* insertNote({
         issueId: id,
         createdAt: now,
         by,
         status: null,
         text: `Unmerged from ${source.id}`,
       });
+
+      const emptied = yield* sql`
+        SELECT 1 FROM issues WHERE id = ${source.id} AND ${nothingLeft}
+      `;
+
+      if (emptied.length > 0) {
+        // The splits hold for when its own fingerprint happens again, which
+        // starts an issue under the same ID
+        yield* deleteRows(source.id, { keepSplits: true });
+
+        return Option.some(id);
+      }
+
+      yield* insertNote({
+        issueId: source.id,
+        createdAt: now,
+        by,
+        status: null,
+        text: `Unmerged ${id}`,
+      });
+      yield* keepApart(source.id, id, by);
 
       return Option.some(id);
     });
@@ -5051,8 +5067,6 @@ export class Store extends Context.Service<
           const unjoined = yield* unjoin(source, fingerprint, by);
 
           if (Option.isSome(unjoined)) {
-            yield* keepApart(source.id, unjoined.value, by);
-
             return unjoined.value;
           }
 
@@ -5152,9 +5166,30 @@ export class Store extends Context.Service<
       return issue.count;
     });
 
-    /** Delete an issue's rows. Returns the fingerprints it owned. */
-    const deleteRows = Effect.fnUntraced(function* (id: string) {
+    /**
+     * Delete the splits of these fingerprints from issues that are gone, kept
+     * when unmerging emptied them. A fingerprint can quote its events, and
+     * nothing else would delete them.
+     */
+    const deleteLooseSplits = (fingerprints: Statement.Fragment) => sql`
+      DELETE FROM rule_splits WHERE fingerprint IN (${fingerprints})
+        AND issue_id NOT IN (SELECT id FROM issues)
+        AND issue_id NOT IN (SELECT id FROM issue_redirects)
+    `;
+
+    /**
+     * Delete an issue's rows. `keepSplits` leaves what keeps rules from joining
+     * other issues' fingerprints to its ID. Returns the fingerprints it owned.
+     */
+    const deleteRows = Effect.fnUntraced(function* (
+      id: string,
+      { keepSplits = false }: { readonly keepSplits?: boolean } = {},
+    ) {
       // Foreign keys are off, so nothing goes by itself
+      yield* deleteLooseSplits(
+        sql`SELECT fingerprint FROM issue_fingerprints WHERE issue_id = ${id}`,
+      );
+
       const owned = yield* sql<{ fingerprint: string }>`
         DELETE FROM issue_fingerprints WHERE issue_id = ${id}
         RETURNING fingerprint
@@ -5170,7 +5205,10 @@ export class Store extends Context.Service<
         WHERE issue_a IN (${gone}) OR issue_b IN (${gone})
       `;
       yield* sql`DELETE FROM issue_redirects WHERE issue_id = ${id}`;
-      yield* sql`DELETE FROM rule_splits WHERE issue_id = ${id}`;
+      yield* sql`
+        DELETE FROM rule_splits WHERE issue_id = ${id}
+        ${keepSplits ? sql`AND fingerprint NOT IN (SELECT fingerprint FROM issue_fingerprints)` : sql``}
+      `;
       yield* sql`DELETE FROM decisions WHERE issue_id = ${id}`;
       yield* sql`DELETE FROM suggestions WHERE issue_id = ${id}`;
       yield* sql`DELETE FROM labels WHERE issue_id = ${id}`;
@@ -5179,6 +5217,18 @@ export class Store extends Context.Service<
 
       return owned.map((row) => row.fingerprint);
     });
+
+    /** An issue with no events, nor any of its own that a rule joined elsewhere. */
+    const nothingLeft = sql`
+      issues.count = 0
+      AND NOT EXISTS (
+        SELECT 1 FROM issue_fingerprints AS own
+        WHERE own.issue_id = issues.id AND (
+          own.fingerprint IN (SELECT fingerprint FROM events)
+          OR own.fingerprint IN (SELECT fingerprint FROM event_tallies)
+        )
+      )
+    `;
 
     /**
      * Delete the hidden issues of these fingerprints that have nothing left
@@ -5195,14 +5245,7 @@ export class Store extends Context.Service<
           SELECT DISTINCT issues.id FROM issue_fingerprints
           JOIN issues ON issues.id = issue_fingerprints.issue_id
           WHERE ${sql.in("issue_fingerprints.fingerprint", chunk)}
-            AND issues.count = 0
-            AND NOT EXISTS (
-              SELECT 1 FROM issue_fingerprints AS own
-              WHERE own.issue_id = issues.id AND (
-                own.fingerprint IN (SELECT fingerprint FROM events)
-                OR own.fingerprint IN (SELECT fingerprint FROM event_tallies)
-              )
-            )
+            AND ${nothingLeft}
         `;
 
         for (const { id } of emptied) {
@@ -5301,6 +5344,8 @@ export class Store extends Context.Service<
         `;
 
         if (freed.length > 0) {
+          yield* deleteLooseSplits(sql`${fingerprint}`);
+
           const redirected = yield* sql<{ id: string }>`
             DELETE FROM issue_redirects
             WHERE id = ${Fingerprint.issueId(fingerprint)} AND issue_id = ${id}
