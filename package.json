@@ -37,14 +37,14 @@
   "devDependencies": {
     "@anomaly/tear": "0.4.0",
     "@effect/tsgo": "0.81.1",
-    "@oxlint/plugins": "1.96.0",
+    "@oxlint/plugins": "1.100.0",
     "@timmo001/groundwork-tokens": "0.120.0",
     "@timmo001/oxlint-rules": "0.7.1",
     "@types/bun": "1.5.0",
     "@types/culori": "4.0.1",
     "@typescript/native": "npm:typescript@7.1.2",
     "lit-analyzer": "2.0.3",
-    "oxlint": "1.96.0",
+    "oxlint": "1.100.0",
     "oxlint-tsgolint": "7.1.2000",
     "prettier": "3.10.3",
     "typescript": "6.0.3"
