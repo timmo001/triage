@@ -157,7 +157,10 @@ interface Look {
     readonly issue_id: string;
   }>;
   readonly events: ReadonlyArray<EventRow>;
-  readonly tallied: ReadonlyArray<string>;
+  readonly tallied: ReadonlyArray<{
+    readonly fingerprint: string;
+    readonly issue_id: string;
+  }>;
   readonly pairs: ReadonlyArray<PairRow>;
   readonly fixes: ReadonlyArray<{
     readonly issue_id: string;
@@ -174,6 +177,10 @@ interface Snap extends Look {
   }>;
   /** The events ever stored, less those deleted, by the store's own answers. */
   readonly ledger: number;
+  /** The issues the latest actions deleted, by the store's own answers. */
+  readonly deleted: ReadonlyArray<string>;
+  /** Whether a model has read events and not saved its fix yet. */
+  readonly reading: boolean;
 }
 
 const keyOf = (event: { readonly host: string; readonly id: string }) =>
@@ -198,6 +205,7 @@ interface App {
   look: Look | null;
   round: Array<{ readonly action: Act; readonly reply: Reply }>;
   ledger: number;
+  deleted: Array<string>;
   /** The issue a model is writing a fix for, and the events it read. */
   reading: { readonly issueId: string; readonly evidence: string } | null;
 }
@@ -208,6 +216,7 @@ const open = (): App => ({
   look: null,
   round: [],
   ledger: 0,
+  deleted: [],
   reading: null,
 });
 
@@ -248,12 +257,13 @@ const perform = (app: App, action: Act) =>
         const deleted = yield* store.deleteIssue(action.id);
 
         app.ledger -= deleted;
+        app.deleted.push(action.id);
 
         return deleted;
       }
 
       case "deleteEvent": {
-        const { deleted } = yield* store.deleteEvent(
+        const { deleted, issueDeleted } = yield* store.deleteEvent(
           action.id,
           action.machine,
           action.event,
@@ -261,16 +271,20 @@ const perform = (app: App, action: Act) =>
 
         app.ledger -= deleted;
 
+        if (issueDeleted) app.deleted.push(action.id);
+
         return deleted;
       }
 
       case "deleteHost": {
-        const { deleted } = yield* store.deleteHostEvents(
+        const { deleted, issueDeleted } = yield* store.deleteHostEvents(
           action.id,
           action.machine,
         );
 
         app.ledger -= deleted;
+
+        if (issueDeleted) app.deleted.push(action.id);
 
         return deleted;
       }
@@ -295,12 +309,16 @@ const perform = (app: App, action: Act) =>
         return events.length;
       }
 
-      case "save":
-        if (app.reading === null) return 0;
+      case "save": {
+        const { reading } = app;
+
+        if (reading === null) return 0;
+
+        app.reading = null;
 
         yield* store.saveSuggestion(
           {
-            ...app.reading,
+            ...reading,
             model: "suggester",
             issueCount: 1,
             text: "Turn it off and on",
@@ -309,6 +327,7 @@ const perform = (app: App, action: Act) =>
         );
 
         return 1;
+      }
     }
   });
 
@@ -342,11 +361,10 @@ const readCopy = (filename: string) => {
         )
         .all(),
       tallied: db
-        .query<{ issue_id: string }, []>(
-          "SELECT DISTINCT issue_id FROM event_tallies ORDER BY issue_id",
+        .query<Look["tallied"][number], []>(
+          "SELECT DISTINCT fingerprint, issue_id FROM event_tallies ORDER BY fingerprint, issue_id",
         )
-        .all()
-        .map((row) => row.issue_id),
+        .all(),
       pairs: db
         .query<PairRow, []>(
           "SELECT issue_a, issue_b, status FROM merge_suggestions ORDER BY issue_a, issue_b",
@@ -376,7 +394,7 @@ const lookAtStore = Effect.gen(function* () {
 
   const details = yield* Effect.forEach(listed, ({ id }) =>
     Effect.map(
-      Effect.all([store.review(id, 100), store.events(id, page)]),
+      Effect.all([store.review(id, 1), store.events(id, page)]),
       ([review, events]) =>
         Option.map(Option.all([review, events]), ([detail, all]) => ({
           id,
@@ -420,6 +438,7 @@ const store = host<App, Act, Reply, Snap>({
       app.before = app.look;
       app.look = null;
       app.round = [];
+      app.deleted = [];
     }
 
     const exit = await app.runtime.runPromiseExit(perform(app, action));
@@ -449,6 +468,8 @@ const store = host<App, Act, Reply, Snap>({
       before: app.before,
       round: [...app.round],
       ledger: app.ledger,
+      deleted: [...app.deleted],
+      reading: app.reading !== null,
     };
   },
   close: (app) => app.runtime.dispose(),
@@ -463,26 +484,38 @@ const pairsOf = (ids: ReadonlyArray<string>) =>
     ids.slice(index + 1).map((second) => [first, second] as const),
   );
 
-const adds: ReadonlyArray<Choice<Act>> = names.flatMap((name) =>
-  machines.flatMap((machine) => [
-    choice<Act>({ op: "add", name, machine, slots: oldSlots }, 2),
-    ...[1, ...newSlots].map((slot) =>
-      choice<Act>({ op: "add", name, machine, slots: [slot] }),
-    ),
-  ]),
-);
+const fingerprints = names.map((name) => ({
+  name,
+  fingerprint: Issue.fromEvent(eventOf(name, "desktop", 0)).fingerprint,
+}));
+
+/** Mostly events no issue has the fingerprint of, as when one was deleted. */
+const adds = (owners: Look["owners"]): Array<Choice<Act>> =>
+  fingerprints.flatMap(({ name, fingerprint }) => {
+    const owned = owners.some((owner) => owner.fingerprint === fingerprint);
+
+    return machines.flatMap((machine) => [
+      choice<Act>(
+        { op: "add", name, machine, slots: oldSlots },
+        owned ? 1 : 10,
+      ),
+      ...[1, ...newSlots].map((slot) =>
+        choice<Act>({ op: "add", name, machine, slots: [slot] }),
+      ),
+    ]);
+  });
 
 const choices = (snap: Snap): Array<Choice<Act>> => {
   const ids = snap.listed.map(({ id }) => id);
 
   return [
-    ...adds,
-    ...pairsOf(ids).map((pair) => choice<Act>({ op: "merge", ids: pair }, 4)),
+    ...adds(snap.owners),
+    ...pairsOf(ids).map((pair) => choice<Act>({ op: "merge", ids: pair }, 8)),
     ...snap.owners.flatMap(({ fingerprint, issue_id: id }) =>
       snap.owners.some(
         (other) => other.issue_id === id && other.fingerprint !== fingerprint,
       )
-        ? [choice<Act>({ op: "unmerge", id, fingerprint }, 4)]
+        ? [choice<Act>({ op: "unmerge", id, fingerprint }, 16)]
         : [],
     ),
     choice<Act>({ op: "suggest" }, 4),
@@ -494,7 +527,7 @@ const choices = (snap: Snap): Array<Choice<Act>> => {
     ),
     // A merged issue's ID leads to the one it joined, except to delete
     ...[...ids, ...snap.redirects.map(({ id }) => id)].map((id) =>
-      choice<Act>({ op: "deleteIssue", id }, 2),
+      choice<Act>({ op: "deleteIssue", id }),
     ),
     // The latest event is one a fix is based on
     ...snap.details.flatMap(({ id, events }) =>
@@ -507,17 +540,17 @@ const choices = (snap: Snap): Array<Choice<Act>> => {
       }),
     ),
     ...snap.listed.flatMap(({ id, hosts }) =>
-      hosts.map((machine) => choice<Act>({ op: "deleteHost", id, machine })),
+      hosts.map((machine) => choice<Act>({ op: "deleteHost", id, machine }, 4)),
     ),
     choice<Act>({ op: "expire" }, 4),
-    ...ids.map((id) => choice<Act>({ op: "read", id }, 2)),
-    choice<Act>({ op: "save" }, 4),
+    ...ids.map((id) => choice<Act>({ op: "read", id }, 3)),
+    ...(snap.reading ? [choice<Act>({ op: "save" }, 10)] : []),
   ];
 };
 
 export default test<Act, undefined, { store: typeof store }>({
   id: "store-issues",
-  maxSteps: 20,
+  maxSteps: 60,
   concurrency: 2,
   hosts: { store },
   choices: (w) => choices(w.snapshots.store),
@@ -538,9 +571,18 @@ export default test<Act, undefined, { store: typeof store }>({
     for (const { action, reply } of round) {
       w.collect(`${action.op}${reply.ok ? "" : ` ${reply.error}`}`, "action");
 
-      // Two at once can leave one with nothing to act on, which it says
+      // Two at once can leave one with nothing to act on, which it says. One
+      // alone can only be refused for deleting a merged issue's ID
+      const mergedAway =
+        action.op === "deleteIssue" &&
+        before?.redirects.some(({ id }) => id === action.id) === true;
+
       assert(
-        reply.ok || !["StoreError", "Defect"].includes(reply.error),
+        round.length > 1
+          ? reply.ok || !["StoreError", "Defect"].includes(reply.error)
+          : mergedAway
+            ? !reply.ok && reply.error === "IssueRedirected"
+            : reply.ok,
         "store-never-fails",
         JSON.stringify({ action, reply }),
       );
@@ -618,20 +660,42 @@ export default test<Act, undefined, { store: typeof store }>({
       assert(stored.has(evidence), "fix-has-its-events", evidence);
     }
 
-    if (
-      before !== null &&
-      !round.some(({ action }) => action.op === "restore" || isDelete(action))
-    ) {
+    if (before !== null) {
       const live = new Set(before.issues.map(({ id }) => id));
 
+      const led = new Map(
+        before.redirects.map(({ id, issue_id }) => [id, issue_id]),
+      );
+
+      // By the issues its IDs led to before the round or lead to now, as the
+      // other action can have merged or unmerged one on either side of it
+      const isRestored = (pair: readonly [string, string]) =>
+        round.some(
+          ({ action }) =>
+            action.op === "restore" &&
+            [(id: string) => led.get(id) ?? id, current].some(
+              (lead) =>
+                action.ids.map(lead).sort().join() ===
+                pair.map(lead).sort().join(),
+            ),
+        );
+
+      // Started again under the same ID, it's another issue
+      const removed = (id: string) =>
+        snap.deleted.includes(id) ||
+        (round.some(({ action }) => isDelete(action)) && !ids.has(current(id)));
+
       for (const { issue_a, issue_b, status } of before.pairs) {
-        const [a = "", b = ""] = [current(issue_a), current(issue_b)].sort();
+        const pair = [issue_a, issue_b] as const;
+        // A merge in the same round moves the pair to the issue it kept
+        const [a = "", b = ""] = pair.map(current).sort();
 
         if (
           status !== "dismissed" ||
-          !live.has(issue_a) ||
-          !live.has(issue_b) ||
-          a === b
+          !pair.every((id) => live.has(id)) ||
+          a === b ||
+          isRestored(pair) ||
+          [...pair, a, b].some(removed)
         ) {
           continue;
         }
@@ -650,13 +714,27 @@ export default test<Act, undefined, { store: typeof store }>({
     }
 
     // Counts
+    const somewhere = new Set(
+      [...snap.events, ...snap.tallied].map(({ fingerprint }) => fingerprint),
+    );
+
     for (const { id, count, held } of snap.issues) {
       expect(count, "count-is-what-it-holds").toEqual(held);
-      assert(count > 0 || !leadsTo.has(id), "empty-issue-has-no-redirect", id);
+
+      // One is kept empty only while a rule holds its events in another
+      assert(
+        count > 0 ||
+          snap.owners.some(
+            (owner) =>
+              owner.issue_id === id && somewhere.has(owner.fingerprint),
+          ),
+        "empty-issue-has-events-elsewhere",
+        id,
+      );
     }
 
-    for (const id of snap.tallied) {
-      assert(ids.has(id), "tally-has-issue", id);
+    for (const { issue_id } of snap.tallied) {
+      assert(ids.has(issue_id), "tally-has-issue", issue_id);
     }
 
     expect(
