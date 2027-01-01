@@ -261,8 +261,9 @@ describe("redact", () => {
     "device",
   );
 
+  // Without an "a", so never the user or host names that are redacted
   const name = gen
-    .array(text(lower, 1, 6), { minLength: 1, maxLength: 3 })
+    .array(text(lower.replace("a", ""), 1, 6), { minLength: 1, maxLength: 3 })
     .map((parts) => parts.join("-"));
 
   propTest(
