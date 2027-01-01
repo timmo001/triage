@@ -5328,11 +5328,14 @@ export class Store extends Context.Service<
      * Delete the suggested fixes based on any of the events `where` picks,
      * since their text can quote them, whichever issue has them: unmerging
      * leaves a fix behind when its events go. Run it first.
+     *
+     * CROSS JOIN has SQLite read the evidence first and find each event by its
+     * key. Left to choose, it reads all the issue's events again for every fix.
      */
     const deleteSuggestionsOn = (where: Statement.Fragment) => sql`
       DELETE FROM suggestions WHERE EXISTS (
         SELECT 1 FROM json_each(suggestions.evidence) AS used
-        JOIN events
+        CROSS JOIN events
           ON events.host = json_extract(used.value, '$.host')
           AND events.id = json_extract(used.value, '$.id')
         WHERE ${where}
