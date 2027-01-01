@@ -812,6 +812,25 @@ export default test<Act, undefined, { store: typeof store }>({
       );
     }
 
+    // Merging, unmerging and adding can give a fingerprint another owner
+    if (
+      before !== null &&
+      round.some(({ action }) => isDelete(action)) &&
+      !round.some(({ action }) =>
+        ["add", "merge", "unmerge"].includes(action.op),
+      )
+    ) {
+      for (const { fingerprint, issue_id } of before.owners) {
+        assert(
+          !somewhere.has(fingerprint) ||
+            snap.deleted.includes(issue_id) ||
+            owners.get(fingerprint) === issue_id,
+          "delete-keeps-fingerprint-owner",
+          `${fingerprint}: ${issue_id}`,
+        );
+      }
+    }
+
     for (const { id, count, held } of snap.issues) {
       expect(count, "count-is-what-it-holds").toEqual(held);
 
