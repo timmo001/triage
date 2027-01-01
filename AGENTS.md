@@ -53,5 +53,5 @@
 Run these after source changes:
 
 ```bash
-mise run check ::: test ::: build ::: build:packages
+mise run check ::: test ::: test:tear ::: build ::: build:packages
 ```

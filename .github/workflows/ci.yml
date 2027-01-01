@@ -36,6 +36,12 @@ jobs:
       name: Click through the demo
       task: demo:test
 
+  tear:
+    uses: timmo001/workflows/.github/workflows/run-mise-task.yml@f6523bc2bea9b07400ddc83cf7dbfc278f054c36 # 20261229.0
+    with:
+      name: Run the tear models
+      task: test:tear
+
   image:
     name: Build container images
     runs-on: ubuntu-latest

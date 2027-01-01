@@ -3,6 +3,7 @@ dist/
 dist-ts/
 docs/public/embeds/
 .opencode/references/
+.tear-failures/
 .env
 *.db
 *.db-shm

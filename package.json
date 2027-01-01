@@ -35,6 +35,7 @@
     "effect": "4.2.3"
   },
   "devDependencies": {
+    "@anomaly/tear": "0.4.0",
     "@effect/tsgo": "0.81.1",
     "@oxlint/plugins": "1.96.0",
     "@timmo001/groundwork-tokens": "0.120.0",
