@@ -4884,9 +4884,16 @@ export class Store extends Context.Service<
       return id;
     });
 
+    /** Names only the issue, as the error can quote the event. */
+    const warnUnread = (id: string) =>
+      Effect.logWarning(
+        `Couldn't read an event to work out the title of issue ${id} again`,
+      );
+
     /**
      * Give an issue the kind and title of its cause again, from the latest
-     * event of each fingerprint it still has.
+     * event of each fingerprint it still has. One that holds no events takes
+     * them from where rules joined its own.
      */
     const retitle = Effect.fnUntraced(function* (id: string) {
       const owned = yield* sql<{ fingerprint: string; events: number }>`
@@ -4899,22 +4906,56 @@ export class Store extends Context.Service<
       `;
 
       // With none of its own left, only what rules brought in can name it
-      const fingerprints = owned.some((owner) => owner.events > 0)
+      const here = owned.some((owner) => owner.events > 0)
         ? owned
         : yield* sql<{ fingerprint: string; events: number }>`
             SELECT fingerprint, COUNT(*) AS events FROM events
             WHERE issue_id = ${id} GROUP BY fingerprint
           `;
 
-      const found = yield* Effect.forEach(fingerprints, (owner) =>
+      const latestIn = (
+        issueId: string,
+        part: { readonly fingerprint: string; readonly events: number },
+      ) =>
         Effect.map(
-          latestEvent({ id, fingerprint: owner.fingerprint }),
+          latestEvent({ id: issueId, fingerprint: part.fingerprint }),
           Option.map(({ data }) => ({
             issue: Issue.fromEvent(data),
-            events: owner.events,
+            events: part.events,
           })),
-        ),
-      );
+        );
+
+      // SQLite takes `issue_id` from the row with the latest timestamp
+      const elsewhere =
+        here.length > 0
+          ? []
+          : yield* sql<{
+              fingerprint: string;
+              issue_id: string;
+              events: number;
+            }>`
+              SELECT fingerprint, issue_id, COUNT(*) AS events,
+                MAX(timestamp) AS latest
+              FROM events
+              WHERE (SELECT count FROM issues WHERE id = ${id}) = 0
+                AND fingerprint IN (
+                  SELECT fingerprint FROM issue_fingerprints
+                  WHERE issue_id = ${id}
+                )
+              GROUP BY fingerprint
+            `;
+
+      const found = [
+        ...(yield* Effect.forEach(here, (part) => latestIn(id, part))),
+        ...(yield* Effect.forEach(elsewhere, (part) =>
+          latestIn(part.issue_id, part).pipe(
+            // Another issue's event mustn't stop a change to this one
+            Effect.catchTag("SchemaError", () =>
+              Effect.as(warnUnread(id), Option.none()),
+            ),
+          ),
+        )),
+      ];
 
       const [cause] = found
         .flatMap((latest) => (Option.isSome(latest) ? [latest.value] : []))
@@ -5285,27 +5326,24 @@ export class Store extends Context.Service<
       yield* sql`DELETE FROM warnings WHERE ${orphaned}`;
     });
 
-    /** Free each of an issue's fingerprints in `lost` that it has no events of. */
+    /**
+     * Free each of an issue's fingerprints in `lost` that no issue has events
+     * of: one a rule joined elsewhere still belongs to it.
+     */
     const freeFingerprints = Effect.fnUntraced(function* (
       id: string,
       lost: ReadonlyArray<string>,
     ) {
-      for (const fingerprint of lost) {
-        const freed = yield* sql`
+      for (const chunk of chunks(lost)) {
+        const freed = yield* sql<{ fingerprint: string }>`
           DELETE FROM issue_fingerprints
-          WHERE fingerprint = ${fingerprint} AND issue_id = ${id}
-            AND NOT EXISTS (
-              SELECT 1 FROM events
-              WHERE issue_id = ${id} AND fingerprint = ${fingerprint}
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM event_tallies
-              WHERE issue_id = ${id} AND fingerprint = ${fingerprint}
-            )
-          RETURNING 1
+          WHERE ${sql.in("fingerprint", chunk)} AND issue_id = ${id}
+            AND fingerprint NOT IN (SELECT fingerprint FROM events)
+            AND fingerprint NOT IN (SELECT fingerprint FROM event_tallies)
+          RETURNING fingerprint
         `;
 
-        if (freed.length > 0) {
+        for (const { fingerprint } of freed) {
           yield* deleteLooseSplits(sql`${fingerprint}`);
 
           const redirected = yield* sql<{ id: string }>`
@@ -5351,8 +5389,12 @@ export class Store extends Context.Service<
 
       for (const [id, fingerprints] of freed) {
         yield* freeFingerprints(id, fingerprints);
-        // Its title can come from the events that went
-        yield* retitle(id);
+        // Its title can come from the events that went. It isn't the issue being
+        // deleted from, so an event of its own that can't be read mustn't stop
+        // that
+        yield* retitle(id).pipe(
+          Effect.catchTag("SchemaError", () => warnUnread(id)),
+        );
       }
     });
 
@@ -5441,9 +5483,6 @@ export class Store extends Context.Service<
       sql.withTransaction,
       Effect.tap(() => clearDeleted),
       Effect.catchTag("SqlError", toStoreError),
-      Effect.catchTag("SchemaError", (cause) =>
-        Effect.fail(new StoreError({ cause })),
-      ),
     );
 
     const deleteEvent = Effect.fn("Store.deleteEvent")(
