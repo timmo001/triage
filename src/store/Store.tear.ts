@@ -31,7 +31,7 @@ const minute = 60_000;
 const day = 24 * 60 * minute;
 const now = Date.UTC(2026, 11, 31);
 
-const names = ["colon", "comma", "crash"] as const;
+const names = ["colon", "comma", "crash", "failure"] as const;
 const machines = ["desktop", "laptop"] as const;
 
 type Name = (typeof names)[number];
@@ -50,7 +50,8 @@ const timeOf = (slot: number) =>
 /**
  * The same host, name and slot is always the same event. The two errors share
  * every word, so they can be suggested as one, and every other time the second
- * is close enough behind the first to join it as a burst.
+ * is close enough behind the first to join it as a burst. A failure is just
+ * behind the crash in its slot, so a rule joins it to that.
  */
 const eventOf = (name: Name, machine: Machine, slot: number): Event.Event => {
   const shared = {
@@ -59,8 +60,9 @@ const eventOf = (name: Name, machine: Machine, slot: number): Event.Event => {
     source: "journal",
   } as const;
 
-  return name === "crash"
-    ? Event.Event.cases.Crash.make({
+  switch (name) {
+    case "crash":
+      return Event.Event.cases.Crash.make({
         ...shared,
         timestamp: timeOf(slot) + 40_000,
         severity: "crit",
@@ -69,8 +71,18 @@ const eventOf = (name: Name, machine: Machine, slot: number): Event.Event => {
         executable: "/usr/bin/app",
         signal: "SIGSEGV",
         frames: [{ function: "connect", module: "app" }],
-      })
-    : Event.Event.cases.LogError.make({
+      });
+    case "failure":
+      return Event.Event.cases.UnitFailure.make({
+        ...shared,
+        timestamp: timeOf(slot) + 41_000,
+        severity: "err",
+        unit: "app.service",
+        result: "core-dump",
+        message: "app.service failed",
+      });
+    default:
+      return Event.Event.cases.LogError.make({
         ...shared,
         timestamp:
           timeOf(slot) +
@@ -82,6 +94,7 @@ const eventOf = (name: Name, machine: Machine, slot: number): Event.Event => {
             ? "connect failed: socket closed"
             : "connect failed, socket closed",
       });
+  }
 };
 
 type Act =
@@ -489,28 +502,62 @@ const fingerprints = names.map((name) => ({
   fingerprint: Issue.fromEvent(eventOf(name, "desktop", 0)).fingerprint,
 }));
 
-/** Mostly events no issue has the fingerprint of, as when one was deleted. */
-const adds = (owners: Look["owners"]): Array<Choice<Act>> =>
-  fingerprints.flatMap(({ name, fingerprint }) => {
-    const owned = owners.some((owner) => owner.fingerprint === fingerprint);
+/**
+ * Mostly events no issue has the fingerprint of, as when one was deleted, then
+ * new ones, and repeats least. Failures are all on one host, or few would have
+ * a crash to join.
+ */
+const adds = (snap: Snap): Array<Choice<Act>> => {
+  const stored = new Set(snap.events.map(keyOf));
 
-    return machines.flatMap((machine) => [
-      choice<Act>(
-        { op: "add", name, machine, slots: oldSlots },
-        owned ? 1 : 10,
-      ),
-      ...[1, ...newSlots].map((slot) =>
-        choice<Act>({ op: "add", name, machine, slots: [slot] }),
-      ),
-    ]);
+  return fingerprints.flatMap(({ name, fingerprint }) => {
+    const owned = snap.owners.some(
+      (owner) => owner.fingerprint === fingerprint,
+    );
+
+    const on = name === "failure" ? machines.slice(0, 1) : machines;
+
+    return on.flatMap((machine) =>
+      [oldSlots, [1], newSlots].map((slots) => {
+        const isRepeat = slots.every((slot) =>
+          stored.has(keyOf(eventOf(name, machine, slot))),
+        );
+
+        return choice<Act>(
+          { op: "add", name, machine, slots },
+          isRepeat ? 1 : owned ? 4 : 9,
+        );
+      }),
+    );
   });
+};
+
+/** What each issue holds of a fingerprint, stored or expired, once each. */
+const held = (look: Look) => [
+  ...new Map(
+    [...look.events, ...look.tallied].map(
+      ({ fingerprint, issue_id }) =>
+        [`${issue_id} ${fingerprint}`, { id: issue_id, fingerprint }] as const,
+    ),
+  ).values(),
+];
 
 const choices = (snap: Snap): Array<Choice<Act>> => {
   const ids = snap.listed.map(({ id }) => id);
 
+  const owners = new Map(
+    snap.owners.map(({ fingerprint, issue_id }) => [fingerprint, issue_id]),
+  );
+
+  const leadsTo = new Map(
+    snap.redirects.map(({ id, issue_id }) => [id, issue_id]),
+  );
+
+  const holds = held(snap);
+
   return [
-    ...adds(snap.owners),
-    ...pairsOf(ids).map((pair) => choice<Act>({ op: "merge", ids: pair }, 8)),
+    ...adds(snap),
+    ...pairsOf(ids).map((pair) => choice<Act>({ op: "merge", ids: pair }, 12)),
     ...snap.owners.flatMap(({ fingerprint, issue_id: id }) =>
       snap.owners.some(
         (other) => other.issue_id === id && other.fingerprint !== fingerprint,
@@ -518,10 +565,27 @@ const choices = (snap: Snap): Array<Choice<Act>> => {
         ? [choice<Act>({ op: "unmerge", id, fingerprint }, 16)]
         : [],
     ),
+    // What a rule joined to another issue than its own, mostly once that's all
+    // the issue has
+    ...holds.flatMap(({ id, fingerprint }) =>
+      owners.get(fingerprint) === id
+        ? []
+        : [
+            choice<Act>(
+              { op: "unmerge", id, fingerprint },
+              holds.some(
+                (part) => part.id === id && part.fingerprint !== fingerprint,
+              )
+                ? 2
+                : 30,
+            ),
+          ],
+    ),
     choice<Act>({ op: "suggest" }, 4),
     ...pairsOf(ids).map((pair) => choice<Act>({ op: "dismiss", ids: pair }, 2)),
     ...snap.pairs.flatMap(({ issue_a, issue_b, status }) =>
-      status === "dismissed"
+      status === "dismissed" &&
+      [issue_a, issue_b].every((id) => ids.includes(leadsTo.get(id) ?? id))
         ? [choice<Act>({ op: "restore", ids: [issue_a, issue_b] })]
         : [],
     ),
@@ -529,14 +593,20 @@ const choices = (snap: Snap): Array<Choice<Act>> => {
     ...[...ids, ...snap.redirects.map(({ id }) => id)].map((id) =>
       choice<Act>({ op: "deleteIssue", id }),
     ),
-    // The latest event is one a fix is based on
-    ...snap.details.flatMap(({ id, events }) =>
+    // The latest event is one a fix is based on. Mostly from an issue with few
+    // left, as more goes with a fingerprint's last one
+    ...snap.details.flatMap(({ id, count, events }) =>
       [...new Set([events.at(0), events.at(-1)])].flatMap((key) => {
         const [machine, event] = key?.split("/") ?? [];
 
         return machine === undefined || event === undefined
           ? []
-          : [choice<Act>({ op: "deleteEvent", id, machine, event })];
+          : [
+              choice<Act>(
+                { op: "deleteEvent", id, machine, event },
+                count > 3 ? 1 : 8,
+              ),
+            ];
       }),
     ),
     ...snap.listed.flatMap(({ id, hosts }) =>
@@ -680,10 +750,26 @@ export default test<Act, undefined, { store: typeof store }>({
             ),
         );
 
-      // Started again under the same ID, it's another issue
+      const holds = held(before);
+
+      // Started again under the same ID, it's another issue. One with nothing
+      // left goes with a delete, or the unmerge that took the last of it
       const removed = (id: string) =>
         snap.deleted.includes(id) ||
-        (round.some(({ action }) => isDelete(action)) && !ids.has(current(id)));
+        round.some(
+          ({ action }) =>
+            (isDelete(action) || action.op === "unmerge") &&
+            (!ids.has(current(id)) ||
+              !holds.some(
+                (part) =>
+                  part.id === id &&
+                  !(
+                    action.op === "unmerge" &&
+                    action.id === id &&
+                    action.fingerprint === part.fingerprint
+                  ),
+              )),
+        );
 
       for (const { issue_a, issue_b, status } of before.pairs) {
         const pair = [issue_a, issue_b] as const;
@@ -717,6 +803,14 @@ export default test<Act, undefined, { store: typeof store }>({
     const somewhere = new Set(
       [...snap.events, ...snap.tallied].map(({ fingerprint }) => fingerprint),
     );
+
+    for (const { fingerprint, issue_id } of snap.owners) {
+      assert(
+        somewhere.has(fingerprint),
+        "fingerprint-has-events",
+        `${fingerprint}: ${issue_id}`,
+      );
+    }
 
     for (const { id, count, held } of snap.issues) {
       expect(count, "count-is-what-it-holds").toEqual(held);
@@ -806,6 +900,10 @@ export default test<Act, undefined, { store: typeof store }>({
     if (expired) w.collect("holds expired", "case");
 
     if (merged) w.collect("holds merged", "case");
+
+    if (snap.issues.some(({ count }) => count === 0)) {
+      w.collect("issue joined elsewhere", "case");
+    }
 
     if (expired && merged) w.collect("holds expired and merged", "case");
 
