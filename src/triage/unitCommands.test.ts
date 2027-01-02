@@ -59,6 +59,19 @@ describe("correctUserUnit", () => {
       "systemctl --user \\\n  restart \\\n  app",
     ],
     ["journalctl -u \\\n  app", "journalctl --user-unit \\\n  app"],
+    ["sudo systemctl --user\\\nrestart app", "systemctl --user\\\nrestart app"],
+    [
+      "Avoid running with sudo\nsystemctl status app",
+      "Avoid running with sudo\nsystemctl --user status app",
+    ],
+    [
+      "systemctl status app && systemctl status other app",
+      "systemctl --user status app && systemctl --user status other app",
+    ],
+    [
+      "- systemctl status other app\n1. $ systemctl stop other app",
+      "- systemctl --user status other app\n1. $ systemctl --user stop other app",
+    ],
   ])("corrects %j", (wrong, right) => {
     expect(correctUserUnit(wrong, { unit, scope: "user" })).toBe(right);
     expect(correctUserUnit(right, { unit, scope: "user" })).toBe(right);
@@ -93,6 +106,14 @@ describe("correctUserUnit", () => {
     "sudo systemctl --system restart other app",
     "systemctl restart other app-helper my-app app.timer",
     "`systemctl restart other # not app`",
+    "systemctl --host=remote restart app",
+    "journalctl -M someone@ -u app",
+    "`systemctl restart -H remote app`",
+    "systemctl --user\\\nrestart app",
+    "sudo systemctl --system\\\nrestart app",
+    "systemctl status app/config",
+    "Type ``a ` b`` first. Then systemctl status shows app is failing.",
+    "```\necho `\n```\nThen systemctl status shows app is failing.",
   ])("leaves %j", (text) => {
     expect(correctUserUnit(text, { unit, scope: "user" })).toBe(text);
   });
@@ -101,5 +122,12 @@ describe("correctUserUnit", () => {
     const text = "sudo systemctl restart app.service; journalctl -u app";
 
     expect(correctUserUnit(text, { unit, scope: "system" })).toBe(text);
+  });
+
+  test.each([
+    ["app.timer", "systemctl restart app.timer.service"],
+    ["app.timer.service", "systemctl restart app.timer"],
+  ])("for %j leaves %j", (named, text) => {
+    expect(correctUserUnit(text, { unit: named, scope: "user" })).toBe(text);
   });
 });
