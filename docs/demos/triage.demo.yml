@@ -1,3 +1,4 @@
+---
 title: Triage
 source: web
 tagline: Crashes and errors from all your machines
@@ -34,7 +35,8 @@ steps:
     hold: 1
   - id: scroll
     do:
-      - scroll: { by: 824 }
+      - scroll:
+          by: 824
     hold: 0.5
   - id: cause
     caption: "Its likely cause: the app itself"
