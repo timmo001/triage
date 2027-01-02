@@ -1,97 +1,114 @@
 ---
-title: Overview
+title: Triage
 description: Capture crashes and errors from your machines, decide which are worth fixing, and suggest fixes.
+mode: custom
+search:
+  keywords: [overview, crashes, journal, stack trace, install]
 ---
 
-Triage reads the systemd journal on each of your machines, picks out crashes, failed units, out-of-memory kills and errors, and groups them into issues on one server. A decision model can then tell you which issues are worth fixing, and a language model can suggest how.
+<LandingOpening headline="See what's crashing on your machines, and how to fix it.">
+  <a slot="actions" href="#install">Install</a>
+  <a slot="actions" href="/how-it-works">Read the docs</a>
+  <DemoStage
+    hideFailed
+    hint="Try it: open the panel-shell crash, then scroll to its fix and stack trace."
+    frames={[
+      { name: "triage", src: "/embeds/demo/", title: "Triage's web page, with made-up data", label: "Your machines' issues" },
+    ]}
+  >
+    <span slot="note">The real web page, with made-up data. Nothing leaves this page.</span>
+  </DemoStage>
+</LandingOpening>
 
-[Try the demo](/demo) to see the web UI with made-up data.
+## Install it [#install]
 
-```bash
-# The issues on this machine, most recently seen first
-triage collect
-triage issues
+<InstallSwitch href="/install">
+  <InstallOption platform="Linux" variant="Arch">
 
-# Ask a language model how to fix one
-triage suggest <issue>
+Add the repository to `/etc/pacman.conf`, before the others:
+
+```ini
+[timmo]
+SigLevel = PackageRequired DatabaseOptional TrustedOnly
+Server = https://packages.timmo.dev/$arch
 ```
 
-## How it fits together
+Then install it:
 
-<div style={{ display: "flex", flexWrap: "wrap", gap: "2rem", justifyContent: "center", margin: "1.5rem 0" }}>
-  <figure style={{ margin: 0, width: "12rem", display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" }}>
-    <img src="/illustrations/lens.svg" alt="" width="120" height="120" />
-    <figcaption>Hosts read the logs</figcaption>
-  </figure>
-  <figure style={{ margin: 0, width: "12rem", display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" }}>
-    <img src="/illustrations/funnel.svg" alt="" width="120" height="120" />
-    <figcaption>The server groups them into issues</figcaption>
-  </figure>
-  <figure style={{ margin: 0, width: "12rem", display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" }}>
-    <img src="/logo-dark.svg" alt="" width="120" height="120" />
-    <figcaption>Models decide and suggest</figcaption>
-  </figure>
-</div>
+```bash
+sudo pacman -Syu triage-bin
+```
 
-Triage has four roles, and any machine can take on any of them:
+  </InstallOption>
+  <InstallOption platform="Linux" variant="Debian / Ubuntu">
 
-| Role | Runs | Does |
-| --- | --- | --- |
-| Collect | `triage collect --follow --upload` | Reads the journal, redacts what it finds and sends it to the server |
-| Serve | `triage serve` | Stores events, groups them into issues and enforces the daily AI limits |
-| Decide | `triage work --decide` or `serve --decide` | Asks a decision model which new issues are worth fixing |
-| Suggest | `triage work --suggest` or `serve --suggest` | Asks a language model how to fix the issues worth fixing |
+Download the `.deb` from [the latest release](https://github.com/timmo001/triage/releases), then:
 
-AI only runs when you ask for it. Decide and suggest are off until you turn them on, and stop at their daily limits.
+```bash
+sudo apt install ./triage_<version>_amd64.deb
+```
 
-## Get started
+  </InstallOption>
+  <InstallOption platform="Linux" variant="Fedora">
 
-<Steps>
-  <Step title="Plan your hardware">
-    A small always-on box can serve while a machine with more power decides and suggests as a worker, or one machine can do it all. Decide which machine takes each role. See [Plan your hardware](/hardware).
-  </Step>
-  <Step title="Install">
-    The Arch packages, the Home Assistant app, the container or a release build. See [Install](/install).
-  </Step>
-  <Step title="Run a server">
-    Where events and issues live. See [Run a server](/setup/server).
-  </Step>
-  <Step title="Add hosts">
-    Collect from each machine. See [Add hosts](/setup/hosts).
-  </Step>
-  <Step title="Add workers">
-    Optional: run the models on another machine. See [Add workers](/setup/workers).
-  </Step>
-</Steps>
+Download the `.rpm` from [the latest release](https://github.com/timmo001/triage/releases), then:
 
-## Reference
+```bash
+sudo dnf install ./triage-<version>-1.x86_64.rpm
+```
 
-<CardGroup cols={3}>
-  <Card title="Configuration" href="/configuration">
-    Every setting.
-  </Card>
-  <Card title="Issues" href="/issues">
-    States, labels and how models are measured.
-  </Card>
-  <Card title="Choices" href="/choices">
-    Hosting and models, local or hosted.
-  </Card>
-  <Card title="Privacy" href="/privacy">
-    What's captured, what's redacted and where it goes.
-  </Card>
-  <Card title="Libraries" href="/libraries">
-    Talk to a server from your own Effect app.
-  </Card>
-  <Card title="Commands" href="/commands">
-    Every command and flag.
-  </Card>
-</CardGroup>
+  </InstallOption>
+  <InstallOption platform="Linux" variant="mise">
 
-## Machine-readable docs
+```bash
+mise use -g github:timmo001/triage
+```
 
-| URL | Use |
-| --- | --- |
-| https://triage.timmo.dev/llms.txt | Compact page index |
-| https://triage.timmo.dev/llms-full.txt | Full docs bundle |
-| https://triage.timmo.dev/mcp | Hosted MCP (search, page and navigation) |
-| `/{route}.md` | One page as Markdown |
+Only the `triage` command, [without its services](/install#mise).
+
+  </InstallOption>
+  <InstallOption platform="Home Assistant">
+
+Runs the server on Home Assistant OS. [Add the repository to Home Assistant](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Ftimmo001%2Ftriage), install Triage, set its admin token and start it. [Setting it up](/setup/server#home-assistant).
+
+  </InstallOption>
+</InstallSwitch>
+
+Then [run a server](/setup/server) and [add your machines](/setup/hosts).
+
+## What it does
+
+<FeatureGrid>
+  <Feature title="Collects what went wrong" href="/setup/hosts" link="Add machines">
+    Crashes, failed services, programs killed for memory, and errors.
+  </Feature>
+  <Feature title="Groups it into issues" href="/issues" link="Issues">
+    One list for every machine, with how often each thing happened and where.
+  </Feature>
+  <Feature title="Suggests a fix" href="/choices" link="Choose a model">
+    Turn on a model to pick what's worth fixing, and another to say how.
+  </Feature>
+  <Feature title="Works with your agents" href="/agents" link="Agents">
+    An agent can read an issue, and close it once it's fixed.
+  </Feature>
+</FeatureGrid>
+
+## Questions
+
+<Question question="What does it read?">
+  Each machine's systemd journal. It keeps crashes, failed services, programs killed for memory and errors, with a few lines from just before. It counts warnings too. [What's captured](/privacy#whats-captured).
+</Question>
+<Question question="Where do my logs go?">
+  To a server you run. Nothing goes to a model or an agent unless you set one up. Passwords, addresses and names are taken out on each machine first, but that can miss something unusual. [Where data goes](/privacy#where-data-goes).
+</Question>
+<Question question="Does it need AI?">
+  No. Collecting and grouping work without it. Deciding and suggesting are off until you turn them on, and stop at their daily limits. [Your choices](/choices).
+</Question>
+<Question question="Can a coding agent use it?">
+  Yes, through its MCP server. It can read issues, then resolve, mute, label, merge or delete them. [Agents](/agents).
+</Question>
+<Question question="What does it run on?">
+  Linux, on x86_64 and aarch64. The server is light enough for a small box that's always on. [Plan your hardware](/hardware).
+</Question>
+
+[Issues](https://github.com/timmo001/triage/issues) · [Releases](https://github.com/timmo001/triage/releases) · [Privacy](/privacy) · <a href="/llms.txt">llms.txt</a>

@@ -13,6 +13,7 @@ export default defineConfig(
     navigation: {
       sidebar: [
         "/",
+        "/how-it-works",
         "/demo",
         "/hardware",
         "/install",
