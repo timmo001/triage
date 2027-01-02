@@ -119,6 +119,12 @@ export class TriageApp extends LitElement {
         min-width: calc(4.625rem + var(--triage-header-gap));
       }
 
+      /* Never narrower than its compact button, so the bar sees it spill and
+         folds overflow actions instead of letting the button overlap nav */
+      gw-theme-picker {
+        min-width: 2.25rem;
+      }
+
       /* Only with larger text, where the page's name and count take a row of
          their own under the rest */
       @media (max-width: 19.99rem) {

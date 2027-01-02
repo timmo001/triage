@@ -117,7 +117,8 @@ export class TriageSearch extends LitElement {
       white-space: normal;
     }
 
-    /* Too narrow for a keyboard's hint, mouse or not */
+    /* Too narrow for a keyboard's hint, mouse or not: gw-app-bar keeps .nav
+       at flex: none and wraps onto two rows rather than squeezing the button */
     @media (max-width: 39.99rem) {
       gw-command-button::part(key) {
         display: none;

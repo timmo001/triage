@@ -31,14 +31,14 @@
     "@effect/sql-sqlite-bun": "4.2.3",
     "@timmo001/effect-triage": "workspace:*",
     "@timmo001/effect-triage-client": "workspace:*",
-    "@timmo001/groundwork-pwa": "0.134.1",
+    "@timmo001/groundwork-pwa": "0.135.0",
     "effect": "4.2.3"
   },
   "devDependencies": {
     "@anomaly/tear": "0.4.0",
     "@effect/tsgo": "0.81.1",
     "@oxlint/plugins": "1.100.0",
-    "@timmo001/groundwork-tokens": "0.134.1",
+    "@timmo001/groundwork-tokens": "0.135.0",
     "@timmo001/oxlint-rules": "0.7.1",
     "@types/bun": "1.5.0",
     "@types/culori": "4.0.1",
