@@ -1,0 +1,22 @@
+{
+  "demos": {
+    "triage": {
+      "src": "https://files.timmo.dev/public/demos/triage/triage-6b7076d8da4e.mp4",
+      "poster": "https://files.timmo.dev/public/demos/triage/triage-6b7076d8da4e.webp",
+      "captions": "https://files.timmo.dev/public/demos/triage/triage-6b7076d8da4e.vtt",
+      "width": 1920,
+      "height": 1080,
+      "title": "Triage",
+      "transcript": "- Problems from every machine, in one list\n- Refresh, and a new crash appears\n- Open it to see what happened\n- Its likely cause: the app itself\n- And a suggested fix",
+      "length": 29.9,
+      "size": 1886631,
+      "made": "2027-01-02T07:50:46.458Z",
+      "hash": {
+        "demo": "7d442fbe4a9d",
+        "sound": "6736c94f83a6",
+        "watch": "bce8eb4bf97e"
+      },
+      "crossorigin": "anonymous"
+    }
+  }
+}
