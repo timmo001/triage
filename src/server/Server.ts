@@ -401,7 +401,13 @@ const WorkHandlers = HttpApiBuilder.group(
     return handlers.handleAll({
       toDecide: ({ query }) =>
         work
-          .toDecide(query.model, bounded(query.limit, Api.maxWork, Api.maxWork))
+          .toDecide(
+            query.model,
+            bounded(query.limit, Api.maxWork, Api.maxWork),
+            query.afterSeen === undefined || query.afterId === undefined
+              ? undefined
+              : { lastSeen: query.afterSeen, id: query.afterId },
+          )
           .pipe(Effect.orDie),
       saveDecision: Effect.fn(function* ({ payload }) {
         const worker = yield* Api.CurrentWorker;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Api, Event, Issue } from "@timmo001/effect-triage";
+import { Api, Event, Issue } from "@timmo001/effect-triage";
 import { ConfigProvider, Effect, Layer, Schema, Struct } from "effect";
 import { toState, Triager } from "./Triager.js";
 import { Work } from "./Work.js";
@@ -61,6 +61,8 @@ const answers = {
  * Run `use` against a stub System One API that answers the issues in
  * `failing` with that HTTP status. `ids` are the undecided issues, latest
  * first, `asked` the ones the API was asked about and `saved` the ones decided.
+ * Work comes as from a server with `daily` decisions left, or an `older` one
+ * that always answers from the first issue.
  */
 const withStub = (
   ids: ReadonlyArray<string>,
@@ -70,17 +72,22 @@ const withStub = (
     asked: ReadonlyArray<string>,
     saved: ReadonlyArray<string>,
   ) => Effect.Effect<void, unknown>,
+  {
+    daily = Number.POSITIVE_INFINITY,
+    older = false,
+  }: { readonly daily?: number; readonly older?: boolean } = {},
 ) => {
   const asked: Array<string> = [];
   const saved: Array<string> = [];
   const unused = () => Effect.die("unused");
 
   const work = Layer.succeed(Work, {
-    toDecide: (_, limit) =>
+    toDecide: (_, limit, after) =>
       Effect.sync(() =>
         ids
+          .slice(after === undefined || older ? 0 : ids.indexOf(after.id) + 1)
           .filter((id) => !saved.includes(id))
-          .slice(0, limit)
+          .slice(0, Math.min(limit, Api.maxWork, daily - saved.length))
           .map(detail),
       ),
     saveDecision: ({ issueId }) =>
@@ -176,6 +183,58 @@ describe("decide", () => {
           expect(asked).toEqual(["long", "longer", "a", "b", "c"]);
         }),
     ));
+
+  test("keeps to the daily limit past as many rejected issues", () =>
+    withStub(
+      ["long", "a", "longer", "b", "c"],
+      { long: 422, longer: 422 },
+      (triager, _, saved) =>
+        Effect.gen(function* () {
+          yield* triager.decide(10);
+          yield* triager.decide(10);
+          yield* triager.decide(10);
+          expect(saved).toEqual(["a", "b"]);
+        }),
+      { daily: 2 },
+    ));
+
+  describe("with more rejected issues than one request holds", () => {
+    const rejected = Array.from(
+      { length: Api.maxWork + 10 },
+      (_, index) => `rejected-${index}`,
+    );
+
+    const failing = Object.fromEntries(rejected.map((id) => [id, 422]));
+
+    test("gets to the others, newest first", () =>
+      withStub(
+        ["a", ...rejected, "b", "c", "d"],
+        failing,
+        (triager, _, saved) =>
+          Effect.gen(function* () {
+            yield* triager.decide(50);
+            yield* triager.decide(11);
+            expect(saved).toEqual(["a"]);
+
+            yield* triager.decide(2);
+            expect(saved).toEqual(["a", "b", "c"]);
+          }),
+      ));
+
+    test("ends the run when an older server repeats its answer", () =>
+      withStub(
+        [...rejected, "a"],
+        failing,
+        (triager, asked, saved) =>
+          Effect.gen(function* () {
+            yield* triager.decide(50);
+            expect(yield* triager.decide(50)).toEqual([]);
+            expect(asked).toHaveLength(Api.maxWork);
+            expect(saved).toEqual([]);
+          }),
+        { older: true },
+      ));
+  });
 
   // An unknown model's 404 has the same error reason as a rejected issue.
   test.each([401, 404, 500])("ends the run on a %d", (status) =>

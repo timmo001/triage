@@ -155,6 +155,9 @@ export type Token = Api.Token;
 /** What a decision model made of an issue, for comparing models and labels. */
 export type StoredDecision = Api.Decision;
 
+/** Where an issue comes in a list with the most recently seen first. */
+export type Position = Pick<Issue.Issue, "lastSeen" | "id">;
+
 /** A language model's suggestion for fixing an issue. */
 export type StoredSuggestion = Api.Suggestion;
 
@@ -2597,11 +2600,12 @@ export class Store extends Context.Service<
     ): Effect.Effect<void, StoreError>;
     /**
      * Open issues a model hasn't decided on since they were first seen or
-     * last regressed, most recently seen first.
+     * last regressed, most recently seen first, from the one after `after`.
      */
     undecided(
       model: string,
       limit: number,
+      after?: Position,
     ): Effect.Effect<ReadonlyArray<Issue.Issue>, StoreError>;
     /** How many decisions a model has made since `since`, in milliseconds. */
     decidedSince(
@@ -4567,9 +4571,15 @@ export class Store extends Context.Service<
     );
 
     const listUndecided = SqlSchema.findAll({
-      Request: Schema.Struct({ model: Schema.String, limit: Schema.Int }),
+      Request: Schema.Struct({
+        model: Schema.String,
+        limit: Schema.Int,
+        after: Schema.UndefinedOr(
+          Schema.Struct({ lastSeen: Schema.Finite, id: Schema.String }),
+        ),
+      }),
       Result: IssueRow,
-      execute: ({ model, limit }) => sql`
+      execute: ({ model, limit, after }) => sql`
         SELECT * FROM issues
         WHERE count > 0 AND status = 'open' AND NOT EXISTS (
           SELECT 1 FROM decisions
@@ -4577,14 +4587,15 @@ export class Store extends Context.Service<
             AND decisions.model = ${model}
             AND decisions.decided_at > coalesce(issues.regressed_at, 0)
         )
-        ORDER BY last_seen DESC
+        ${after === undefined ? sql`` : sql`AND (last_seen, id) < (${after.lastSeen}, ${after.id})`}
+        ORDER BY last_seen DESC, id DESC
         LIMIT ${limit}
       `,
     });
 
     const undecided = Effect.fn("Store.undecided")(
-      function* (model: string, limit: number) {
-        const rows = yield* listUndecided({ model, limit });
+      function* (model: string, limit: number, after?: Position) {
+        const rows = yield* listUndecided({ model, limit, after });
         const now = yield* Clock.currentTimeMillis;
 
         return rows.map((row) => toIssue(row, now, windows));

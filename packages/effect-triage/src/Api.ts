@@ -903,6 +903,13 @@ export class WorkGroup extends HttpApiGroup.make("work")
       query: {
         model: Schema.String,
         limit: Schema.optional(Schema.Int),
+        /**
+         * The last issue of an earlier answer, by when it was last seen and its
+         * ID, for the issues after it. Older servers ignore these and answer
+         * from the start again.
+         */
+        afterSeen: Schema.optional(Schema.Finite),
+        afterId: Schema.optional(Schema.String),
       },
       success: Schema.Array(IssueDetail),
     }),

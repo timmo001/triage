@@ -3,7 +3,7 @@ import {
   CloudflareDecisionModel,
 } from "@effect/ai-cloudflare";
 import { TypeSafeClient, TypeSafeDecisionModel } from "@effect/ai-typesafe";
-import { type Api, Event, Issue } from "@timmo001/effect-triage";
+import { Api, Event, Issue } from "@timmo001/effect-triage";
 import {
   Config,
   Context,
@@ -269,6 +269,47 @@ const isRejection = ({ reason }: AiError.AiError) =>
   Predicate.isTagged(reason, "InvalidRequestError") &&
   reason.http?.response?.status === 422;
 
+/**
+ * Up to `limit` undecided issues that aren't in `rejected`. Rejected issues
+ * stay undecided and one request holds only so many, so this asks for the
+ * issues after the last answer's until it has enough or there are no more.
+ */
+const notRejected = Effect.fnUntraced(function* (
+  work: Work["Service"],
+  name: string,
+  limit: number,
+  rejected: ReadonlySet<string>,
+) {
+  const size = limit + Math.min(rejected.size, Api.maxWork);
+  const found = new Map<string, Api.IssueDetail>();
+  let page = yield* work.toDecide(name, size);
+
+  // A short first answer can mean the daily limit is near, and later ones
+  // don't add to what it allows.
+  const wanted = Math.min(limit, page.length);
+
+  while (true) {
+    // None are new at the end, or from an older server repeating its answer.
+    const added = page.filter(({ issue }) => !found.has(issue.id));
+
+    for (const detail of added) {
+      found.set(detail.issue.id, detail);
+    }
+
+    const issues = [...found.values()].filter(
+      ({ issue }) => !rejected.has(issue.id),
+    );
+
+    const last = page.at(-1);
+
+    if (issues.length >= wanted || added.length === 0 || last === undefined) {
+      return issues.slice(0, wanted);
+    }
+
+    page = yield* work.toDecide(name, size, last.issue);
+  }
+});
+
 /** Decide on up to `limit` issues, adding those the API rejects to `rejected`. */
 const decideAll = Effect.fnUntraced(function* (
   work: Work["Service"],
@@ -278,12 +319,7 @@ const decideAll = Effect.fnUntraced(function* (
   reveal: boolean,
   rejected: Set<string>,
 ) {
-  // Rejected issues stay undecided, so ask for enough to get past them.
-  const undecided = yield* work.toDecide(name, limit + rejected.size);
-
-  const issues = undecided
-    .filter(({ issue }) => !rejected.has(issue.id))
-    .slice(0, limit);
+  const issues = yield* notRejected(work, name, limit, rejected);
 
   const decided: Array<Decided> = [];
 

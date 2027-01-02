@@ -12,7 +12,7 @@ import {
 } from "effect";
 import { CliError } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
-import { Store, type StoreError } from "../store/Store.js";
+import { type Position, Store, type StoreError } from "../store/Store.js";
 
 /** The window daily limits count over. */
 export const dayMillis = Duration.toMillis(Duration.days(1));
@@ -44,11 +44,14 @@ export class Work extends Context.Service<
     /**
      * Open issues `model` hasn't decided on since they were first seen or
      * last regressed, with their latest events, most recently seen first.
-     * Fewer than `limit` once the daily limit is near.
+     * Fewer than `limit` once the daily limit is near. With `after`, only the
+     * issues that come after that one, except from an older server, which
+     * starts from the first again.
      */
     toDecide(
       model: string,
       limit: number,
+      after?: Position,
     ): Effect.Effect<ReadonlyArray<Api.IssueDetail>, WorkError>;
     /** Store a decision, replacing any earlier one by the same model. */
     saveDecision(decision: Api.Decision): Effect.Effect<void, WorkError>;
@@ -112,7 +115,7 @@ export class Work extends Context.Service<
           );
 
         return Work.of({
-          toDecide: Effect.fn("Work.toDecide")(function* (model, limit) {
+          toDecide: Effect.fn("Work.toDecide")(function* (model, limit, after) {
             const allowed = Math.min(
               limit,
               yield* left(options.decideDaily, (since) =>
@@ -124,7 +127,9 @@ export class Work extends Context.Service<
               return [];
             }
 
-            return yield* details(yield* store.undecided(model, allowed));
+            return yield* details(
+              yield* store.undecided(model, allowed, after),
+            );
           }, Effect.mapError(toWorkError)),
           saveDecision: (decision) =>
             store
@@ -182,9 +187,18 @@ export class Work extends Context.Service<
             const client = yield* TriageClient;
 
             return Work.of({
-              toDecide: (model, limit) =>
+              toDecide: (model, limit, after) =>
                 client.work
-                  .toDecide({ query: { model, limit } })
+                  .toDecide({
+                    query: {
+                      model,
+                      limit,
+                      ...(after !== undefined && {
+                        afterSeen: after.lastSeen,
+                        afterId: after.id,
+                      }),
+                    },
+                  })
                   .pipe(Effect.mapError(toWorkError)),
               saveDecision: (decision) =>
                 client.work

@@ -167,6 +167,31 @@ describe("Store", () => {
     });
   });
 
+  test("pages through undecided issues last seen at the same time", async () => {
+    const pages = await Effect.gen(function* () {
+      const store = yield* Store;
+
+      yield* store.add(
+        // One program's errors at the same time make one issue.
+        ["audio", "disk", "network"].map((identifier) => ({
+          ...log(identifier, 10),
+          identifier,
+          message: "failed",
+        })),
+      );
+
+      const first = yield* store.undecided("m", 2);
+
+      return [...first, ...(yield* store.undecided("m", 2, first[1]))];
+    }).pipe(Effect.provide(Store.layerFile(":memory:")), Effect.runPromise);
+
+    expect(pages.map(({ title }) => title).toSorted()).toEqual([
+      "audio: failed",
+      "disk: failed",
+      "network: failed",
+    ]);
+  });
+
   test("reopens resolved issues as regressed, to decide on again", async () => {
     const result = await Effect.gen(function* () {
       const store = yield* Store;
