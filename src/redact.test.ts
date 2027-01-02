@@ -2,7 +2,22 @@ import { describe, expect, test } from "bun:test";
 import { Fingerprint } from "@timmo001/effect-triage";
 import { makeRedact, type Redaction, tokenize } from "./redact.js";
 
-const redact = makeRedact({ users: ["alex"], hosts: ["laptop"] });
+const names = { users: ["alex"], hosts: ["laptop"] };
+const plain = makeRedact(names);
+
+const tokens = makeRedact(
+  names,
+  tokenize(new Uint8Array(32).fill(7), () => {}),
+);
+
+/** Redacts with both marks, which must only differ in their tokens' hashes. */
+const redact = (text: string) => {
+  const result = plain(text);
+
+  expect(tokens(text).replace(/:[0-9a-f]{12}>/g, ">")).toBe(result);
+
+  return result;
+};
 
 describe("redact", () => {
   test.each([
@@ -57,6 +72,10 @@ describe("redact", () => {
     ],
     ["usb SerialNumber: ABC123XYZ", "usb SerialNumber: <serial>"],
     ["joined SSID 'Home Network' ok", "joined SSID <ssid> ok"],
+    [
+      "ssid_name=Home ssid_hidden=1 ssid_count: 3",
+      "ssid_name=<ssid> ssid_hidden=1 ssid_count: 3",
+    ],
     ["user alex on laptop.local", "user <user> on <host>.local"],
     ["home-alex.mount failed", "home-<user>.mount failed"],
     [
@@ -73,6 +92,8 @@ describe("redact", () => {
     ],
     ["id 123e4567-e89b-42d3-a456-426614174000abc gone", "id <uuid> gone"],
     [`got +${"aB3-".repeat(9)}xyz back`, "got +<redacted> back"],
+    [`got +${"aB3-".repeat(9)}xy= back`, "got +<redacted> back"],
+    [`got ++${"aB3-".repeat(9)}xy back`, "got +<redacted> back"],
     [
       `${"-".repeat(40)} +${"-".repeat(39)}`,
       `${"-".repeat(40)} +${"-".repeat(39)}`,
@@ -82,6 +103,31 @@ describe("redact", () => {
       "access_token=<redacted> GITHUB_TOKEN=<redacted> clientSecret: <redacted>",
     ],
     ['password="my pass word" sent', "password=<redacted> sent"],
+    ["a@b.example.+c@d.example", "<email><email>"],
+    [
+      "curl -H 'Authorization: Basic abc' -H \"Authorization: Token abc\" x",
+      "curl -H 'Authorization: <redacted> <redacted>' -H \"Authorization: <redacted> <redacted>\" x",
+    ],
+    [
+      'Authorization: Digest username="sam", realm="a b", response="6629" sent',
+      "Authorization: <redacted> <redacted> sent",
+    ],
+    [
+      "authorization: required by policy, authorization: token expired",
+      "authorization: <redacted> by policy, authorization: <redacted> expired",
+    ],
+    [
+      "private_key=a privateKey: b passphrase: c client_key=d pwd=e DB_PWD=f",
+      "private_key=<redacted> privateKey: <redacted> passphrase: <redacted> client_key=<redacted> pwd=<redacted> DB_PWD=<redacted>",
+    ],
+    [
+      'PWD=/srv/app ; pwd: ~/app pwd="/srv/my app" pwd=C:\\app',
+      'PWD=/srv/app ; pwd: ~/app pwd="/srv/my app" pwd=C:\\app',
+    ],
+    [
+      "private_key: -----BEGIN KEY-----\nMIIB/abc\n-----END KEY----- read",
+      "private_key: <redacted> read",
+    ],
     [
       "invalid_token: access_token=abc invalidToken:refreshToken=def",
       "invalid_token: access_token=<redacted> invalidToken:refreshToken=<redacted>",
@@ -104,7 +150,7 @@ describe("redact", () => {
     ],
     [
       '{"auth":{"user":"sam","keys":["a b"]},"b":2}',
-      '{"auth":{"user":"<redacted>","keys":["<redacted>"]},"b":2}',
+      '{"auth":{"user":"sam","keys":["<redacted>"]},"b":2}',
     ],
     [
       '{"msg":"sent Bearer abc.def","Authorization":"Basic abc","b":2}',
@@ -120,6 +166,33 @@ describe("redact", () => {
     ],
     ['sent {"token":"a b"} to alex', 'sent {"token":"<redacted>"} to <user>'],
     ['["password:","hunter2"]', '["password:","<redacted>"]'],
+    ['password="a {"b": 1}" sent', "password=<redacted> sent"],
+    ['access_token=["a b", "c"] sent', "access_token=<redacted> sent"],
+    ['args: ["password:", "hunter2"]', 'args: ["password:", "<redacted>"]'],
+    [
+      '["--password","a","--token","b","--no-auth","c"]',
+      '["--password","<redacted>","--token","<redacted>","--no-auth","c"]',
+    ],
+    [
+      '{"essid":"My Wifi","wifi_ssid":"My Wifi","ssid_hidden":true,"ssid_count":3}',
+      '{"essid":"<ssid>","wifi_ssid":"<ssid>","ssid_hidden":true,"ssid_count":3}',
+    ],
+    [
+      '{"auth":{"provider":"github","pass":"a","token":"b"},"oauth":["c"],"token":{"d":"e"}}',
+      '{"auth":{"provider":"github","pass":"<redacted>","token":"<redacted>"},"oauth":["<redacted>"],"token":{"d":"<redacted>"}}',
+    ],
+    [
+      '{"password":{"auth":{"a":"b"},"serial":{"c":"d"}},"serial":{"baud":9600}}',
+      '{"password":{"auth":{"a":"<redacted>"},"serial":{"c":"<redacted>"}},"serial":{"baud":9600}}',
+    ],
+    [
+      '{"private_key":"a","privateKey":"b","passphrase":"c","client_key":"d","pwd":"e"}',
+      '{"private_key":"<redacted>","privateKey":"<redacted>","passphrase":"<redacted>","client_key":"<redacted>","pwd":"<redacted>"}',
+    ],
+    [
+      '[{"name":"password","value":"a"},{"value":"b","key":"api_token"}]',
+      '[{"name":"password","value":"<redacted>"},{"value":"<redacted>","key":"api_token"}]',
+    ],
   ])("keeps JSON parseable: %s", (input, output) => {
     expect(redact(input)).toBe(output);
   });
@@ -135,8 +208,47 @@ describe("redact", () => {
       'body {\\"password\\":\\"x\\\\\\"y z\\",\\"b\\":2}',
       'body {\\"password\\":\\"<redacted>\\",\\"b\\":2}',
     ],
+    [
+      "{'serial': 'AB12', 'ssid': 'My Wifi', 'b': None}",
+      "{'serial': '<serial>', 'ssid': '<ssid>', 'b': None}",
+    ],
+    [
+      '{"serial":"AB12","ssid":"My Wifi","b":2',
+      '{"serial":"<serial>","ssid":"<ssid>","b":2',
+    ],
+    [
+      "{'token': ['a}b', 'c'], 'secret': ['a[b'], 'password': ('d', 'e'), 'b': 1}",
+      "{'token': '<redacted>', 'secret': '<redacted>', 'password': '<redacted>', 'b': 1}",
+    ],
+    ["{'token': ['a', 'b': 1", "{'token': '<redacted>'"],
+    ['{"password":[a', '{"password":"<redacted>"'],
+    [
+      "{'auth': {'provider': 'github', 'pass': 'a'}, 'b': 1}",
+      "{'auth': {'provider': 'github', 'pass': '<redacted>'}, 'b': 1}",
+    ],
   ])("redacts quoted keys outside valid JSON: %s", (input, output) => {
     expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    '{"field":"ssid","msg":"failed to connect to router"}',
+    '{"msg":"password:","other":"timed out","code":500}',
+    '["failed to read ssid","connection timed out"]',
+    '["ssid","connection timed out"]',
+    "{'field': 'ssid', 'msg': 'timed out', 'b': None}",
+    '{"field":"ssid","msg":"timed out","b":2',
+    '{"pwd":"/srv/app","name":"colour","value":"red"}',
+  ])("leaves what only follows a label alone: %s", (text) => {
+    expect(redact(text)).toBe(text);
+  });
+
+  test("is quick on one long word", () => {
+    const word = "a".repeat(200_000);
+    const started = performance.now();
+
+    expect(plain(`${word} `)).toBe("<id> ");
+    // It took eight seconds when each letter could start an email address
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 
   test("leaves errors about tokens readable", () => {
@@ -209,6 +321,20 @@ describe("tokenize", () => {
       ),
     ).toBe("password=<redacted> for <uuid> in ~");
     expect(kept).toEqual([]);
+  });
+
+  test("leaves tokens from elsewhere as they are, and never keeps them", () => {
+    const { kept, redact } = tokened();
+
+    const text =
+      "serial: <serial:277dbbce2770>, ssid '<ssid:d5ad97f2a8e5>' password=<user:277dbbce2770>";
+
+    expect(redact(text)).toBe(text);
+    expect(kept).toEqual([]);
+    expect(redact('serial: 10.0.0.1, ssid "My Wifi"')).toMatch(
+      /^serial: <serial:\w+> ssid <ssid:\w+>$/,
+    );
+    expect(kept.map(({ value }) => value)).toEqual(["10.0.0.1", "My Wifi"]);
   });
 
   test("groups like plain placeholders", () => {

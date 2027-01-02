@@ -1,9 +1,19 @@
 import { describe, expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { makeRedact } from "./redact.js";
+import { makeRedact, redactGeneric, tokenize } from "./redact.js";
 
-const redact = makeRedact({ users: ["alex"], hosts: ["laptop"] });
+const names = { users: ["alex"], hosts: ["laptop"] };
+const kept: Array<string> = [];
+
+/** Redaction with placeholders, and with the tokens a machine's collector uses. */
+const redacts = [
+  makeRedact(names),
+  makeRedact(
+    names,
+    tokenize(new Uint8Array(32).fill(7), ({ value }) => kept.push(value)),
+  ),
+];
 
 type Strings = ReturnType<typeof gen.string>;
 
@@ -128,9 +138,22 @@ const kinds = {
       "apikey",
       "auth",
       "Authorization",
+      "private_key",
+      "privateKey",
+      "passphrase",
+      "client_key",
     ),
     equals,
     password,
+  ),
+  "credentials after a scheme": labelled(
+    gen.constantFrom(
+      "Authorization: ",
+      "authorization=",
+      "Proxy-Authorization: ",
+    ),
+    gen.constantFrom("Basic ", "Digest ", "Token ", "ApiKey "),
+    text(`${mixed}-._~+/`, 8, 40),
   ),
   "email addresses": bare(
     joined(
@@ -237,10 +260,12 @@ describe("redact", () => {
             !secrets.some((secret) => around.includes(secret.toLowerCase())),
           );
 
-          const result = redact(`${start}${opening}${written}${end}`);
+          for (const redact of redacts) {
+            const result = redact(`${start}${opening}${written}${end}`);
 
-          for (const secret of secrets) {
-            expect(result.toLowerCase()).not.toContain(secret.toLowerCase());
+            for (const secret of secrets) {
+              expect(result.toLowerCase()).not.toContain(secret.toLowerCase());
+            }
           }
         },
       ),
@@ -255,6 +280,8 @@ describe("redact", () => {
     "Authorization",
     "serialNumber",
     "ssid",
+    "private_key",
+    "pwd",
   );
 
   propTest(
@@ -302,17 +329,59 @@ describe("redact", () => {
           indent,
         );
 
-        const result = JSON.parse(redact(line));
-        const inner = nested ? JSON.parse(result.body) : result;
+        for (const redact of redacts) {
+          const result = JSON.parse(redact(line));
+          const inner = nested ? JSON.parse(result.body) : result;
 
-        expect(Object.keys(inner)).toEqual(Object.keys(log));
-        expect([result.last, inner.last, inner.level]).toEqual([2, 2, "error"]);
+          expect(Object.keys(inner)).toEqual(Object.keys(log));
+          expect([result.last, inner.last, inner.level]).toEqual([
+            2,
+            2,
+            "error",
+          ]);
 
-        for (const secret of secrets) {
-          expect(`${inner.said}\n${inner[key]}`.toLowerCase()).not.toContain(
-            secret.toLowerCase(),
-          );
+          for (const secret of secrets) {
+            expect(`${inner.said}\n${inner[key]}`.toLowerCase()).not.toContain(
+              secret.toLowerCase(),
+            );
+          }
         }
+      },
+    ),
+  );
+
+  propTest(
+    "changes nothing when it redacts its own output, and keeps only real values",
+    property(
+      words,
+      before,
+      gen.oneOf(Object.values(kinds)),
+      after,
+      gen.oneOf(Object.values(kinds)),
+      sensitiveKey,
+      gen.constantFrom("text", "JSON", "cut-short JSON", "a Python dictionary"),
+      (start, opening, first, end, second, key, written) => {
+        const said = `${start}${opening}${first.written}${end} ${second.written}`;
+        const json = JSON.stringify({ said, [key]: second.written, last: 2 });
+
+        const line = {
+          text: said,
+          JSON: json,
+          "cut-short JSON": json.slice(0, -1),
+          "a Python dictionary": `{'${key}': '${second.written}', 'said': '${said}'}`,
+        }[written];
+
+        kept.length = 0;
+
+        for (const redact of redacts) {
+          const once = redact(line);
+
+          expect(redact(once)).toBe(once);
+          // As the server does to a note with a machine's tokens in it
+          expect(redactGeneric(once)).toBe(once);
+        }
+
+        expect(kept.filter((value) => /<[a-z]+(:|>)/.test(value))).toEqual([]);
       },
     ),
   );
@@ -358,9 +427,11 @@ describe("redact", () => {
       unitType,
       gen.constantFrom("", ": Failed", " failed", ".d", ".d/override.conf"),
       (start, unit, type, end) => {
-        expect(redact(`${start} ${unit}.${type}${end}`)).toContain(
-          `${unit}.${type}${end}`,
-        );
+        for (const redact of redacts) {
+          expect(redact(`${start} ${unit}.${type}${end}`)).toContain(
+            `${unit}.${type}${end}`,
+          );
+        }
       },
     ),
   );

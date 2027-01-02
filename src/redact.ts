@@ -1,6 +1,14 @@
 import { createHmac } from "node:crypto";
 import { Config, Context, Effect, FileSystem, Layer, Schema } from "effect";
-import { redactJson, redactQuotedKeys } from "./redactJson.js";
+import {
+  aboutNetwork,
+  folder,
+  type Labels,
+  redactJson,
+  redactQuotedKeys,
+  type Secrecy,
+  wrong,
+} from "./redactJson.js";
 
 /**
  * The kinds of personal detail redaction replaces with a token, which this
@@ -115,6 +123,48 @@ export const redactDashedIps = (text: string, mark: Mark = placeholder) =>
         : match,
   );
 
+/**
+ * What earlier redaction left, whether a token or a placeholder, but not XML's
+ * <ssid>...</ssid>.
+ */
+const marks = String.raw`<(?:(?:${Kind.literals.join("|")})(?::[0-9a-f]{${tokenLength}})?|redacted|uuid|id)>(?<!<ssid>(?=[^<]*</ssid))`;
+
+/**
+ * A labelled value that's already marked, which ends there: what it replaced
+ * may have been quoted, and have had more right after it.
+ */
+const ownMark = (kind: "serial" | "ssid") =>
+  `["']?<${kind}(?::[0-9a-f]{${tokenLength}})?>`;
+
+const markOrText = new RegExp(`(${marks})`);
+
+/** Nothing but ASCII punctuation, such as the quotes around a mark. */
+const onlyPunctuation = /^[\s!-/:-@[-`{-~]*$/;
+
+/**
+ * Cover a secret, or mark a serial number or network name. Marks already in it
+ * stay as they are, and only what's around them is hidden.
+ */
+const hide = (secrecy: Secrecy, value: string, mark: Mark): string => {
+  const show = (part: string) =>
+    secrecy === "secret" ? "<redacted>" : mark(secrecy, part);
+
+  if (value.trim() === "") {
+    return value;
+  }
+
+  const parts = value.split(markOrText);
+
+  return parts.length === 1
+    ? show(value)
+    : parts
+        .map((part, index) =>
+          index % 2 === 1 || onlyPunctuation.test(part) ? part : show(part),
+        )
+        .join("")
+        .replace(/(?:<redacted>){2,}/g, "<redacted>");
+};
+
 const fixed =
   (pattern: RegExp, replacement: string): Rule =>
   (text) =>
@@ -125,56 +175,134 @@ const marked =
   (text, mark) =>
     text.replace(pattern, (value) => mark(kind, value));
 
+/** Match `pattern` anywhere but inside a mark, which matches on its own. */
+const outsideMarks = (pattern: RegExp) =>
+  new RegExp(`${marks}|(?:${pattern.source})`, pattern.flags);
+
 /** A label, its separator and then the value, as in `serial: ABC123`. */
-const labelled =
-  (pattern: RegExp, kind: Kind): Rule =>
+const labelled = (pattern: RegExp, secrecy: Secrecy): Rule => {
+  const outside = outsideMarks(pattern);
+
+  return (text, mark) =>
+    text.replace(
+      outside,
+      (match, label: string | undefined, separator: string) => {
+        if (label === undefined) {
+          return match;
+        }
+
+        const start = label.length + separator.length;
+
+        return (
+          match.slice(0, start) +
+          hide(secrecy, match.slice(start), (kind, value) =>
+            // The value alone, without its quotes or what follows it
+            mark(kind, value.replace(/^["']|["',;]{1,3}$/g, "") || value),
+          )
+        );
+      },
+    );
+};
+
+/**
+ * A labelled secret's value: a whole PEM key, quoted, spaces and all, or up to
+ * a space.
+ */
+const secretValue = String.raw`(?:["']?<redacted>|["']?-----BEGIN [^-]+-----[^-]*(?:-----END [^-]+-----["']?)?|(["'])(?:\\.|(?!\3)[^\\\n])*\3\S*|\S+)`;
+
+const secretName = String.raw`password|passwd|passphrase|secret|token|(?:api|private|client)[_-]?key|pwd(?!\s*[=:]\s*${folder})`;
+
+/** An Authorization header's schemes that are followed by credentials. */
+const scheme =
+  "Basic|Digest|Token|Negotiate|NTLM|Hawk|OAuth|Api-?Key|DPoP|HOBA|JWT|Bot|PrivateToken|Signature|SharedKey(?:Lite)?|SCRAM-SHA-\\d+|AWS4-HMAC-SHA256";
+
+/** A secret's name where a longer one in camel case ends. */
+const camelName = String.raw`Password|Passwd|Passphrase|Secret|Token|(?:Api|Private|Client)[_-]?[Kk]ey|Pwd(?!\s*[=:]\s*${folder})`;
+
+/** Credentials: a list such as `username="x", realm="y"`, or a word. */
+const parameter = String.raw`[\w-]+\s*=\s*(?:\\*"[^"\n]*"|[^\s,"']*)`;
+const credentials = String.raw`${parameter}(?:\s*,\s*${parameter})*|[^\s"',]+`;
+
+const schemeAndCredentials = new RegExp(
+  String.raw`\b(auth(?:orization)?\s*[=:]\s*(${scheme})\s+)(${credentials})`,
+  "gi",
+);
+
+/** Those with a label, which say what the text after it is. */
+const labels: ReadonlyArray<Rule> = [
+  // Before the rest, which would take a quoted value's closing quote.
+  (text, mark) =>
+    redactQuotedKeys(text, (secrecy, value) => hide(secrecy, value, mark)),
+  // Credentials in a URL, as in a private Git repository's address.
   (text, mark) =>
     text.replace(
-      pattern,
-      (_, label: string, separator: string, value: string) =>
-        `${label}${separator}${mark(kind, value)}`,
-    );
-
-/** A labelled secret's value: quoted, spaces and all, or up to a space. */
-const secretValue = String.raw`(?:(["'])(?:\\.|(?!\3)[^\\\n])*\3\S*|\S+)`;
-
-/** What makes a name an error's rather than a token's, as in `invalid_token: ...`. */
-const wrong = "invalid|bad|missing|expired|unexpected|unknown|wrong|no";
-
-const rules: ReadonlyArray<Rule> = [
-  // Before the rest, which would take a quoted value's closing quote.
-  redactQuotedKeys,
-  // Credentials in a URL, as in a private Git repository's address.
-  fixed(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1<redacted>@"),
-  fixed(/\bBearer\s+\S+/gi, "Bearer <redacted>"),
-  fixed(
+      /(?<=\b[a-z][a-z0-9+.-]*:\/\/)([^\s/@]+)@/gi,
+      (_, user: string) => `${hide("secret", user, mark)}@`,
+    ),
+  (text, mark) =>
+    text.replace(
+      /\bBearer\s+(\S+)/gi,
+      (_, value: string) => `Bearer ${hide("secret", value, mark)}`,
+    ),
+  // "Authorization: Basic ...", whose scheme the next rule covers. In lower
+  // case it may be a sentence, as in "authorization: token expired".
+  (text, mark) =>
+    text.replace(
+      schemeAndCredentials,
+      (match, start: string, name: string, value: string) =>
+        /^[a-z]/.test(name) && /^[a-z]+[^\w=]*$/.test(value)
+          ? match
+          : start + hide("secret", value, mark),
+    ),
+  labelled(
     new RegExp(
-      String.raw`\b(password|passwd|secret|token|api[_-]?key|auth(?:orization)?)(\s*[=:]\s*)${secretValue}`,
+      String.raw`\b(${secretName}|auth(?:orization)?)(\s*[=:]\s*)${secretValue}`,
       "gi",
     ),
-    "$1$2<redacted>",
+    "secret",
   ),
   // A label that ends a longer name, such as access_token= or GITHUB_TOKEN=.
-  fixed(
+  labelled(
     new RegExp(
-      String.raw`(?<=_)(?<!(?<![a-z])(?:${wrong})_)(password|passwd|secret|token|api[_-]?key)(\s*[=:]\s*)${secretValue}`,
+      String.raw`(?<=_)(?<!(?<![a-z])(?:${wrong})_)(${secretName})(\s*[=:]\s*)${secretValue}`,
       "gi",
     ),
-    "$1$2<redacted>",
+    "secret",
   ),
   // Or clientSecret:, but not an error's class, such as InvalidToken:.
-  fixed(
+  labelled(
     new RegExp(
-      String.raw`(Password|Passwd|Secret|Token|Api[_-]?[Kk]ey)(?<=\b(?!(?:${wrong})[A-Z])[a-z]\w{0,64}(?:Password|Passwd|Secret|Token|[Kk]ey))(\s*[=:]\s*)${secretValue}`,
+      String.raw`(${camelName})(?<=\b(?!(?:${wrong})[A-Z])[a-z]\w{0,64}(?:${camelName}))(\s*[=:]\s*)${secretValue}`,
       "g",
     ),
-    "$1$2<redacted>",
+    "secret",
   ),
+  // Before addresses and the like, so the whole value is what's marked.
+  labelled(
+    new RegExp(
+      String.raw`\b(serial(?:[\s_-]*number)?)(\s*[=:]\s*)(?:${ownMark("serial")}|\S+)`,
+      "gi",
+    ),
+    "serial",
+  ),
+  // Not when a quote closes right after it, as a quoted key or value does.
+  labelled(
+    new RegExp(
+      String.raw`\b(ssid\b|ssid(?!\w*(?:${aboutNetwork})\b)\w+(?=\s*[=:]))(?!\\*["'](?:[^\w\u0080-\uffff]|$))(\s*[=:]?\s*)(?:${ownMark("ssid")}|(['"]).*?\3|\S+)`,
+      "gi",
+    ),
+    "ssid",
+  ),
+];
+
+const rules: ReadonlyArray<Rule> = [
+  ...labels,
   // An email address, but not a templated unit's name, such as
   // getty@tty1.service or sshd@3-10.0.0.1:22-10.0.0.2:51234.service, whose
-  // instance can hold dots, colons and escapes before its unit type.
+  // instance can hold dots, colons and escapes before its unit type. It starts
+  // where a word does, or right after another address.
   marked(
-    /[\w.+-]+@(?![\w.:\\@-]*\.(?:service|socket|timer|target|mount|automount|scope|slice|path|swap|device)(?![\w-]))[\w-]+(?:\.[\w-]+)*\.[\w-]+(?![\w-]|\.[\w-])/g,
+    /(?:(?<![\w.+-])|(?<=@[\w.-]{1,255})(?=[.+]))[\w.+-]+@(?![\w.:\\@-]{0,255}\.(?:service|socket|timer|target|mount|automount|scope|slice|path|swap|device)(?![\w-]))[\w-]+(?:\.[\w-]+)*\.[\w-]+(?![\w-]|\.[\w-])/g,
     "email",
   ),
   fixed(/\/home\/[^/\s]+/g, "~"),
@@ -198,9 +326,9 @@ const rules: ReadonlyArray<Rule> = [
   ),
   fixed(/\b[0-9a-f]{32,}\b/gi, "<id>"),
   fixed(/\b[A-Za-z0-9+_-]{40,}={0,2}/g, "<redacted>"),
-  // One of exactly 40 that starts with +, where \b doesn't.
+  // One of 40 or so that starts with +, where \b doesn't.
   fixed(
-    /(?<![A-Za-z0-9+_-])\+\w[A-Za-z0-9+_-]{38}(?![A-Za-z0-9+_-])={0,2}/g,
+    /(?<![\w+-])\+(?=[+-]?\w)(?:[\w+-]{39,}={0,2}|(?:[\w+-]{38}=|[\w+-]{37}==)(?![\w+=-]))/g,
     "+<redacted>",
   ),
   // Account and list IDs, such as a Google Tasks list's: 16 or more letters
@@ -209,19 +337,16 @@ const rules: ReadonlyArray<Rule> = [
     /\b(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{16,}={0,2}(?![\w+/-])/g,
     "<id>",
   ),
-  labelled(/\b(serial(?:[\s_-]*number)?)(\s*[=:]\s*)(\S+)/gi, "serial"),
-  // Not a quoted key, whose value has been dealt with.
-  labelled(
-    /\b(ssid)(?!\\*["']\s*[=:])(\s*[=:]?\s*)((?:(['"]).*?\4|\S+))/gi,
-    "ssid",
-  ),
 ];
+
+/** How often text is gone over before it's taken as settled. */
+const maxPasses = 5;
 
 /**
  * A short word or number, as most of JSON's keys and values are, which only
  * the rules for names could match.
  */
-const plainWord = /^(?!ssid)[a-z0-9]{1,15}$/i;
+const plainWord = /^[a-z0-9]{1,15}$/i;
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -231,14 +356,41 @@ const nameRule = (
 ): ReadonlyArray<Rule> => {
   const wanted = names.filter((name) => name.length > 0);
 
+  const pattern = outsideMarks(
+    new RegExp(`\\b(?:${wanted.map(escape).join("|")})\\b`, "gi"),
+  );
+
   return wanted.length === 0
     ? []
     : [
-        marked(
-          new RegExp(`\\b(?:${wanted.map(escape).join("|")})\\b`, "gi"),
-          kind,
-        ),
+        (text, mark) =>
+          text.replace(pattern, (value) =>
+            value.startsWith("<") ? value : mark(kind, value),
+          ),
       ];
+};
+
+/**
+ * How text before JSON labels it, going by whether the rules take its opening
+ * bracket as part of a value, which may be in quotes that are still open.
+ */
+const labelsOf: Labels = (before, bracket) => {
+  if (before.trim() === "") {
+    return undefined;
+  }
+
+  for (const next of [bracket, `${bracket}"`, `${bracket}'`]) {
+    const shown = labels.reduce(
+      (result, rule) => rule(result, placeholder),
+      before + next,
+    );
+
+    if (!shown.endsWith(next)) {
+      return /<redacted>[\\"']*$/.test(shown) ? "secret" : "other";
+    }
+  }
+
+  return undefined;
 };
 
 /** Names that identify this machine or its people, replaced wherever they appear. */
@@ -266,14 +418,36 @@ export const makeRedact = (
 
   const all = [...rules, ...names];
 
-  const redact = (text: string): string =>
-    redactJson(text, redact, mark) ??
+  const once = (text: string): string =>
+    redactJson(
+      text,
+      once,
+      (secrecy, value) => hide(secrecy, value, mark),
+      labelsOf,
+    ) ??
     (plainWord.test(text) ? names : all).reduce(
       (result, rule) => rule(result, mark),
       text,
     );
 
-  return redact;
+  // A mark is shorter than what it replaced and may leave its quotes behind,
+  // so what's around it can read differently. Going over changed text again
+  // until it settles means redacting it later, as notes are, changes nothing.
+  return (text: string): string => {
+    let result = text;
+
+    for (let pass = 0; pass < maxPasses; pass++) {
+      const next = once(result);
+
+      if (next === result) {
+        break;
+      }
+
+      result = next;
+    }
+
+    return result;
+  };
 };
 
 export type Redact = ReturnType<typeof makeRedact>;
