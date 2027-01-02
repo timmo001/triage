@@ -2,12 +2,21 @@
  * The demo's side of the docs home page's stage, when it's framed on one: it
  * says which issue was opened, and opens the one the page asks for.
  */
+import {
+  hostModeParam,
+  hostThemeParam,
+} from "@timmo001/groundwork-tokens/choices";
 import { joinStage } from "@timmo001/groundwork-tokens/stage";
-import { data } from "./data.js";
+import type { PageThemeState } from "@timmo001/groundwork-tokens/page";
+import { data, type DemoIssue } from "./data.js";
 
-/** What the page sends and hears: the id of the issue to open. */
+/**
+ * What the page sends and hears: the id of the issue to open, and where to go
+ * in it. Nothing checks it on the way, so `show` may be anything.
+ */
 interface Change {
   readonly open: string;
+  readonly show?: unknown;
 }
 
 /** The issue pressed first: the panel's crash, with a stack trace and a fix. */
@@ -17,7 +26,7 @@ const firstIssue = data.issues.find(({ key }) => key === "compositor-crash");
 const lookEvery = 50;
 const looks = 200;
 
-/** The room kept between the first issue and the frame's bottom edge. */
+/** The room kept between what's brought into view and the frame's edge. */
 const margin = 16;
 
 const app = () => document.querySelector("triage-app")?.shadowRoot;
@@ -51,11 +60,53 @@ const drawn = async <A>(find: () => A | null | undefined) => {
   return undefined;
 };
 
+/** What opening `issue` says, with what there is to see further down it. */
+const sentence = ({ title, suggestions, events }: DemoIssue) => {
+  const below = [
+    ...(suggestions.length > 0 ? ["suggested fix"] : []),
+    ...(events.some((event) => "frames" in event && event.frames.length > 0)
+      ? ["stack trace"]
+      : []),
+  ];
+
+  return below.length > 0
+    ? `Opened: ${title}. Scroll down for its ${below.join(" and ")}.`
+    : `Opened: ${title}.`;
+};
+
+/**
+ * Brings the suggested fix in the issue `id` into view, under its heading, once
+ * it's drawn. Only this frame moves, never the page around it.
+ */
+const showFix = async (id: string) => {
+  const fix = await drawn(() => inIssue(".suggestions > li", id));
+  const heading = fix?.parentElement?.previousElementSibling;
+
+  if (heading) {
+    window.scrollTo(0, scrollY + heading.getBoundingClientRect().top - margin);
+  }
+
+  return fix;
+};
+
 /** The issue last said to be open, so that each opening is said once. */
 let said = openIssue();
 
 /** What puts this frame on the stage, which the app's own links leave out. */
 const { search } = location;
+
+/**
+ * Keeps the address on the stage, in the theme and mode shown now, so that
+ * reloading the frame or opening the full demo brings back neither an old look
+ * nor a demo off the stage.
+ */
+const keepAddress = ({ theme, mode, scheme }: PageThemeState) => {
+  const params = new URLSearchParams(search);
+
+  params.set(hostThemeParam, theme);
+  params.set(hostModeParam, mode === "auto" ? scheme : mode);
+  history.replaceState(history.state, "", `?${params}${location.hash}`);
+};
 
 /** The stage this is framed on, or `undefined` off one. */
 export const stage = joinStage<Change>({
@@ -71,7 +122,9 @@ export const stage = joinStage<Change>({
     said = issue.id;
     navigate(issueHref(issue.id));
 
-    return drawn(() => inIssue("h1", issue.id));
+    return change.show === "fix" && issue.suggestions.length > 0
+      ? showFix(issue.id)
+      : drawn(() => inIssue("h1", issue.id));
   },
   // With an issue open, the way back to the list
   first: () => firstLink() ?? inIssue("a.back"),
@@ -105,11 +158,14 @@ export const showOnStage = async () => {
     return;
   }
 
+  // Loaded late, as it reads the theme the page starts in
+  const { page } = await import("../theme/picker.js");
+
   showFirst();
+  page.subscribe(keepAddress);
   window.addEventListener("resize", showFirst);
   window.addEventListener("popstate", () => {
-    // So that reloading the frame joins the stage again
-    history.replaceState(history.state, "", `${search}${location.hash}`);
+    keepAddress(page.state());
 
     const open = openIssue();
 
@@ -120,7 +176,7 @@ export const showOnStage = async () => {
     const issue = data.issues.find(({ id }) => id === open);
 
     if (issue !== undefined) {
-      stage.changed({ open: issue.id }, `Opened: ${issue.title}.`);
+      stage.changed({ open: issue.id }, sentence(issue));
     }
   });
   stage.ready();

@@ -29,6 +29,21 @@ const contentTypes = new Map([
   [".svg", "image/svg+xml"],
 ]);
 
+/** A page with the demo on a stage, as the docs home page has it. */
+const host = "host";
+
+// The issues' times count from the stage's start, and old ones aren't listed
+const start = Date.now();
+
+const hostPage = `<!doctype html><link rel="icon" href="data:,"><script>
+  const heard = [];
+  addEventListener("message", ({ data }) => heard.push(data));
+  const apply = (change) => frames[0].postMessage(
+    { type: "gw-stage-apply", start: ${start}, at: ${start}, change, replay: false },
+    location.origin,
+  );
+</script><iframe src="${base}?gw-stage=demo&gw-stage-start=${start}" width="800" height="600"></iframe>`;
+
 /** What Chrome reports, as far as the checks read it. */
 const RequestSent = Schema.Struct({
   data: Schema.Struct({ request: Schema.Struct({ url: Schema.String }) }),
@@ -68,6 +83,12 @@ const server = Effect.gen(function* () {
         port: 0,
         fetch: (request) => {
           const { pathname } = new URL(request.url);
+
+          if (pathname === `${base}${host}`) {
+            return new Response(hostPage, {
+              headers: { "content-type": "text/html" },
+            });
+          }
 
           const file = pathname.startsWith(base)
             ? files.get(pathname.slice(base.length) || "index.html")
@@ -247,6 +268,39 @@ const clickThrough = Effect.gen(function* () {
 
   yield* click("the way home", "a.back");
   yield* listed;
+
+  // On a stage, where the page around it hears and opens issues
+  yield* Effect.promise(() => view.navigate(`${home}${host}`));
+  yield* until(
+    "the demo ready on a stage",
+    `heard.some(({ type }) => type === "gw-stage-ready")`,
+  );
+
+  const opened = `frames[0].location.hash.split("/").at(-1)`;
+  const shown = `all("h1", frames[0].document).length && ${opened}`;
+  const told = `heard.filter(({ type }) => type === "gw-stage-change").map(({ change }) => change.open).join()`;
+  const links = `all('a[href^="#/issues/"]', frames[0].document)`;
+
+  const [first, second] = yield* evaluate(
+    `[...new Set(${links}.map(({ hash }) => hash.split("/").at(-1)))]`,
+  ).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Schema.String))),
+  );
+
+  yield* evaluate(`${links}[0].click()`);
+  yield* until("the page told what was opened", `${told} === "${first}"`);
+  yield* evaluate(`apply({ open: "${second}" })`);
+  yield* until("the issue the page asked for", `${shown} === "${second}"`);
+  yield* evaluate(`apply({ open: "no-such-issue" })`);
+  yield* Effect.sleep("200 millis");
+
+  if ((yield* evaluate(opened)) !== second) {
+    problems.push("an unknown issue wasn't ignored on a stage");
+  }
+
+  if ((yield* evaluate(told)) !== first) {
+    problems.push("the page was told of an issue it asked for itself");
+  }
 
   if (requests === 0) {
     problems.push("no requests were seen, so none were checked");
