@@ -104,6 +104,20 @@ export class TriageSearch extends LitElement {
       display: inline-flex;
       min-width: 0;
     }
+
+    /* A narrow window needs the room for the page's name, mouse or not */
+    @media (max-width: 39.99rem) {
+      gw-command-button::part(key) {
+        display: none;
+      }
+    }
+
+    /* Only with larger text */
+    @media (max-width: 19.99rem) {
+      gw-command-button::part(chevron) {
+        display: none;
+      }
+    }
   `;
 
   readonly #route = new AtomController(this, () => route);

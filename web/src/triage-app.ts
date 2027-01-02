@@ -106,6 +106,69 @@ export class TriageApp extends LitElement {
         header a.nav {
           display: none;
         }
+
+        /* The theme's name gives way first. Any less and the page's gives a
+           fraction of a pixel too, which is enough to cut it short */
+        header gw-theme-picker {
+          flex-shrink: 100000;
+        }
+
+        header button {
+          white-space: nowrap;
+        }
+      }
+
+      /* Icons alone, so the page's name and its count keep their room */
+      @media (max-width: 29.99rem) {
+        header button {
+          justify-content: center;
+          min-width: var(--gw-target-min);
+          min-height: var(--gw-target-min);
+          padding: var(--triage-space-1-5);
+        }
+
+        header button span {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+          white-space: nowrap;
+        }
+      }
+
+      @media (max-width: 23.99rem) {
+        header {
+          flex-wrap: wrap;
+          gap: 0.5rem;
+        }
+
+        header a span {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+          white-space: nowrap;
+        }
+
+        /* Room for "Issues" and its count, whatever the page's name */
+        header triage-search {
+          flex: 1 1 9rem;
+        }
+
+        header gw-theme-picker {
+          flex: none;
+          width: 2.5rem;
+        }
+      }
+
+      /* Only with larger text, which leaves no room for everything in a row */
+      @media (max-width: 19.99rem) {
+        header triage-search {
+          order: 1;
+          flex-basis: 100%;
+        }
       }
 
       main {
@@ -181,7 +244,7 @@ export class TriageApp extends LitElement {
             />
             <rect x="56" y="58" width="26" height="7" rx="3.5" fill="#FFFFFF" />
           </svg>
-          Triage
+          <span>Triage</span>
         </a>
         <triage-search></triage-search>
         <gw-theme-picker gallery label=${t("theme")}></gw-theme-picker>
@@ -190,16 +253,16 @@ export class TriageApp extends LitElement {
         </a>
         ${
           this.installable
-            ? html`<button @click=${this.#install}>
-                ${icon(mdiDownload)} ${t("install.accept")}
+            ? html`<button title=${t("install.accept")} @click=${this.#install}>
+                ${icon(mdiDownload)} <span>${t("install.accept")}</span>
               </button>`
             : nothing
         }
         ${
           this.#token.value === ""
             ? null
-            : html`<button @click=${this.#signOut}>
-                ${icon(mdiLogout)} ${t("signOut")}
+            : html`<button title=${t("signOut")} @click=${this.#signOut}>
+                ${icon(mdiLogout)} <span>${t("signOut")}</span>
               </button>`
         }
       </header>
