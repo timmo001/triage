@@ -87,21 +87,24 @@ const api = (data: DemoData, { openedAt, arrived }: Options) => {
       handlers.handleAll({
         list: ({ query }) =>
           Effect.sync(() => latest().list(query, page(query, 50, 500))),
-        counts: ({ query }) => Effect.sync(() => store.counts(query)),
+        counts: ({ query }) => Effect.sync(() => latest().counts(query)),
         get: ({ params }) =>
-          Effect.suspend(() => found(params.id, store.review(params.id))),
+          Effect.suspend(() => found(params.id, latest().review(params.id))),
         events: ({ params, query }) =>
           Effect.suspend(() =>
             found(
               params.id,
-              store.events(params.id, page(query, 100, Api.maxEventPage)),
+              latest().events(params.id, page(query, 100, Api.maxEventPage)),
             ),
           ),
         similar: ({ params, query }) =>
           Effect.suspend(() =>
             found(
               params.id,
-              store.similar(params.id, page(query, 10, Api.maxSimilar).limit),
+              latest().similar(
+                params.id,
+                page(query, 10, Api.maxSimilar).limit,
+              ),
             ),
           ),
         setStatus: unused,
@@ -118,7 +121,7 @@ const api = (data: DemoData, { openedAt, arrived }: Options) => {
     ),
     HttpApiBuilder.group(Api.Api, "hosts", (handlers) =>
       handlers.handleAll({
-        list: () => Effect.sync(() => store.hosts()),
+        list: () => Effect.sync(() => latest().hosts()),
         collection: () => Effect.succeed({}),
       }),
     ),
@@ -127,7 +130,7 @@ const api = (data: DemoData, { openedAt, arrived }: Options) => {
     ),
     HttpApiBuilder.group(Api.Api, "backups", (handlers) =>
       handlers.handleAll({
-        list: () => Effect.sync(() => store.backups()),
+        list: () => Effect.sync(() => latest().backups()),
         create: unused,
         file: unused,
         link: unused,
