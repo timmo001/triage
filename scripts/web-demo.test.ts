@@ -7,6 +7,7 @@ import { HttpClient, HttpClientRequest } from "effect/http";
 import { buildDemo, demoData } from "../web/build-demo.ts";
 import { marker } from "../web/src/demo/data.ts";
 import { fakeServer, readingPosts } from "../web/src/demo/server.ts";
+import { arrivingKey } from "../web/src/demo/store.ts";
 
 const root = path.join(import.meta.dir, "..");
 
@@ -74,7 +75,13 @@ describe("the demo", () => {
           Schema.Array(Api.IssueSummary),
         );
 
-        expect(issues.length).toBe(data.issues.length);
+        // All but the crash only the demo video asks for
+        expect(issues.map((issue) => issue.id).toSorted()).toEqual(
+          data.issues
+            .filter((issue) => issue.key !== arrivingKey)
+            .map((issue) => issue.id)
+            .toSorted(),
+        );
         expect(new Set(issues.map((issue) => issue.id)).size).toBe(
           issues.length,
         );

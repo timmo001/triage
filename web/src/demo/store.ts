@@ -6,6 +6,9 @@ import { Api, Event, Fingerprint, Issue } from "@timmo001/effect-triage";
 import { Schema } from "effect";
 import type { DemoData, Expired } from "./data.js";
 
+/** The fixture the public demo leaves out, for `arriving.ts`. */
+export const arrivingKey = "photo-viewer-crash";
+
 const decodeEvents = Schema.decodeUnknownSync(Schema.Array(Event.Event));
 
 /** SQLite's `ORDER BY` on text: by code point, not by locale. */

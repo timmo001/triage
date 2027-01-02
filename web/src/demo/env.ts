@@ -3,6 +3,7 @@ import { toast } from "@timmo001/groundwork-ui/gw-toast.ts";
 import { Layer } from "effect";
 import { HttpClient } from "effect/http";
 import type * as Env from "../env.js";
+import { watchArriving } from "./arriving.js";
 import { data } from "./data.js";
 import { fakeServer } from "./server.js";
 import { stage } from "./stage.js";
@@ -47,6 +48,7 @@ export const httpClient = Layer.effect(
     openedAt: stage?.start ?? Date.now(),
     basePath: new URL(document.baseURI).pathname,
     readOnly,
+    arrived: watchArriving(),
   }),
 ) satisfies typeof Env.httpClient;
 

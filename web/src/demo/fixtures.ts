@@ -7,6 +7,7 @@
  */
 import type { Api, Issue } from "@timmo001/effect-triage";
 import type { SameAs } from "./data.ts";
+import { arrivingKey } from "./store.ts";
 
 /** The journal fields `journalctl -o json` would write. */
 export interface FixtureEntry {
@@ -631,6 +632,31 @@ export const fixtures: ReadonlyArray<Fixture> = [
       "Couldn't unlock the login keyring for alex: the password didn't match",
     ),
     happened: [["atlas", days(27)]],
+  },
+  {
+    key: arrivingKey,
+    entry: crash("photo-viewer", "SIGBUS", [
+      ["jpeg_read_header", "libjpeg.so.8"],
+      ["picture_open", "photo-viewer"],
+      ["folder_file_added", "photo-viewer"],
+      ["main", "photo-viewer"],
+    ]),
+    happened: [["birch", 0]],
+    decisions: [decision(0, 0.91, 2.1, "application", 1)],
+    suggestions: [
+      {
+        ago: 0,
+        model: "example/writer-large",
+        by: "server",
+        issueCount: 1,
+        text: [
+          "The viewer opens a new photo before it has finished copying, and reads past the end of the file.",
+          "",
+          "1. Update `photo-viewer`: the crash is in `picture_open`.",
+          "2. Until then, let photos finish copying before opening their folder.",
+        ].join("\n"),
+      },
+    ],
   },
 ];
 

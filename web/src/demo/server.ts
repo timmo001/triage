@@ -15,7 +15,7 @@ import {
 } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import type { DemoData } from "./data.js";
-import { demoStore } from "./store.js";
+import { arrivingKey, demoStore } from "./store.js";
 
 export interface Options {
   /** What the data's offsets count from, in milliseconds. */
@@ -24,6 +24,8 @@ export interface Options {
   readonly basePath: string;
   /** Why changes are refused. */
   readonly readOnly: string;
+  /** Whether the demo video's new crash has happened. Left out, it never does. */
+  readonly arrived?: () => boolean;
 }
 
 /** The requests that aren't a `GET` but still only read. */
@@ -59,8 +61,21 @@ const page = (
   offset: Math.max(query.offset ?? 0, 0),
 });
 
-const api = (data: DemoData, openedAt: number) => {
-  const store = demoStore(data, openedAt);
+const api = (data: DemoData, { openedAt, arrived }: Options) => {
+  const issues = data.issues.filter((issue) => issue.key !== arrivingKey);
+
+  let store = demoStore({ ...data, issues }, openedAt);
+  let complete = false;
+
+  const latest = () => {
+    if (!complete && arrived?.() === true) {
+      complete = true;
+      // Counted from now, so the crash is newer than the page
+      store = demoStore(data, Date.now());
+    }
+
+    return store;
+  };
 
   const found = <A>(id: string, value: A | undefined) =>
     value === undefined
@@ -71,7 +86,7 @@ const api = (data: DemoData, openedAt: number) => {
     HttpApiBuilder.group(Api.Api, "issues", (handlers) =>
       handlers.handleAll({
         list: ({ query }) =>
-          Effect.sync(() => store.list(query, page(query, 50, 500))),
+          Effect.sync(() => latest().list(query, page(query, 50, 500))),
         counts: ({ query }) => Effect.sync(() => store.counts(query)),
         get: ({ params }) =>
           Effect.suspend(() => found(params.id, store.review(params.id))),
@@ -164,7 +179,7 @@ const api = (data: DemoData, openedAt: number) => {
 
 export const fakeServer = (data: DemoData, options: Options) =>
   Effect.gen(function* () {
-    const handler = yield* HttpRouter.toHttpEffect(api(data, options.openedAt));
+    const handler = yield* HttpRouter.toHttpEffect(api(data, options));
     const scope = yield* Effect.scope;
     const basePath = options.basePath.replace(/\/$/, "");
 
