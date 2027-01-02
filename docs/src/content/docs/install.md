@@ -7,7 +7,18 @@ Triage is a single Linux binary for x86_64 and aarch64. The server also comes as
 
 ## Arch Linux
 
-Packages are published to the unofficial `timmo` pacman repository. Add it before the other repository sections in `/etc/pacman.conf`:
+Packages are signed and published to the unofficial `timmo` pacman repository.
+
+Add the signing key, check the fingerprint is `F94469C08E3B717014E2815FA026A3671E9151DA`, then trust it:
+
+```bash
+curl -fsSLO https://packages.timmo.dev/timmo-arch-repo.asc
+sudo pacman-key --add timmo-arch-repo.asc
+sudo pacman-key --finger F94469C08E3B717014E2815FA026A3671E9151DA
+sudo pacman-key --lsign-key F94469C08E3B717014E2815FA026A3671E9151DA
+```
+
+Add the repository before the other repository sections in `/etc/pacman.conf`:
 
 ```ini
 [timmo]
