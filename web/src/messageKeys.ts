@@ -8,6 +8,7 @@ export type Key =
   | "close"
   | "unknown"
   | "signOut"
+  | "more"
   | "theme"
   | "homeAssistantSidebar"
   | "install.message"

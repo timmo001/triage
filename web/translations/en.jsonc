@@ -17,6 +17,8 @@
   // for a decision.
   "unknown": "unknown",
   "signOut": "Sign out",
+  // The header's menu button, shown where its actions don't all fit.
+  "more": "More",
   // The header's button for the colour theme and light or dark mode.
   "theme": "Theme",
   // The header's button that shows Home Assistant's sidebar, when the web UI

@@ -16,6 +16,7 @@
   // for a decision.
   "unknown": "nieznane",
   "signOut": "Wyloguj",
+  "more": "Więcej",
   "theme": "Motyw",
   "homeAssistantSidebar": "Pasek boczny Home Assistant",
   "install.message": "Zainstaluj Triage, aby otwierać go we własnym oknie, jak każdą inną aplikację.",

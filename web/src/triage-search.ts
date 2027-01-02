@@ -102,18 +102,31 @@ export class TriageSearch extends LitElement {
   static override styles = css`
     :host {
       display: inline-flex;
-      min-width: 0;
+      max-width: 100%;
     }
 
-    /* A narrow window needs the room for the page's name, mouse or not */
+    /* Where even a row of its own is too narrow, the name and the count wrap
+       rather than being cut */
+    gw-command-button::part(content) {
+      flex-wrap: wrap;
+      padding-block: var(--triage-space-1);
+    }
+
+    gw-command-button::part(label) {
+      overflow: visible;
+      white-space: normal;
+    }
+
+    /* Too narrow for a keyboard's hint, mouse or not */
     @media (max-width: 39.99rem) {
       gw-command-button::part(key) {
         display: none;
       }
     }
 
-    /* Only with larger text */
-    @media (max-width: 19.99rem) {
+    /* The longest name and a count of thousands share the smallest phone's row
+       with the logo, the theme's button and More, or larger text's own row */
+    @media (max-width: 21.99rem) {
       gw-command-button::part(chevron) {
         display: none;
       }

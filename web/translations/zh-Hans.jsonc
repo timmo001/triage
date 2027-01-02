@@ -16,6 +16,7 @@
   // for a decision.
   "unknown": "未知",
   "signOut": "退出登录",
+  "more": "更多",
   "theme": "主题",
   "homeAssistantSidebar": "Home Assistant 侧边栏",
   "install.message": "安装 Triage，即可像其他应用一样在独立窗口中打开。",

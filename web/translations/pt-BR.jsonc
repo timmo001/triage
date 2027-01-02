@@ -16,6 +16,7 @@
   // for a decision.
   "unknown": "desconhecido",
   "signOut": "Sair",
+  "more": "Mais",
   "theme": "Tema",
   "homeAssistantSidebar": "Barra lateral do Home Assistant",
   "install.message": "Instale o Triage para abri-lo em uma janela própria, como qualquer outro app.",

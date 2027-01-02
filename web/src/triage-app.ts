@@ -13,7 +13,7 @@ import { pwa, staleEvent, update } from "./pwa.js";
 import { shared } from "./styles.js";
 import { backupsHref, homeHref, Route, route, token } from "./triage.js";
 import { bindThemePicker } from "./theme/picker.js";
-import { icon } from "./ui.js";
+import "@timmo001/groundwork-ui/define/gw-app-bar.ts";
 import "@timmo001/groundwork-ui/define/gw-banner.ts";
 import "@timmo001/groundwork-ui/define/gw-button.ts";
 import "@timmo001/groundwork-ui/define/gw-install-banner.ts";
@@ -52,123 +52,160 @@ export class TriageApp extends LitElement {
     css`
       :host {
         --triage-gutter: 1.5rem;
+        --triage-header-gap: var(--triage-space-3);
       }
 
       @media (max-width: 39.99rem) {
         :host {
           --triage-gutter: 1rem;
+          --triage-header-gap: var(--triage-space-2);
         }
       }
 
-      header {
-        display: flex;
-        align-items: center;
-        gap: 0.75rem;
+      /* In the page's flow, so it scrolls away, and drawn the same once it does */
+      gw-app-bar {
+        --gw-app-bar-background: var(--triage-surface);
+        --gw-app-bar-border-color: var(--triage-border);
+        --gw-app-bar-backdrop: none;
+        --triage-logo: 1.75rem;
+        --triage-logo-target: max(var(--triage-logo), var(--gw-target-min));
+        /* How far the logo's hit area reaches past it */
+        --triage-logo-reach: calc(
+          (var(--triage-logo-target) - var(--triage-logo)) / 2
+        );
+        --triage-brand-min: var(--triage-logo-target);
+        position: relative;
+        z-index: auto;
+      }
+
+      gw-app-bar.with-sidebar {
+        --triage-brand-min: calc(var(--triage-logo-target) + 3rem);
+      }
+
+      gw-app-bar::part(bar) {
+        flex-wrap: wrap;
+        gap: var(--triage-header-gap);
         padding: 0.75rem var(--triage-gutter);
-        border-bottom: 1px solid var(--triage-border);
+        border-color: var(--triage-border);
         background: var(--triage-surface);
       }
 
-      header a {
+      /* Takes the room that's left, up to the whole of it, so the word gives
+         way before the row wraps and the logo never does. Over the least width
+         the bar sets, which can't tell that the word wraps out of view */
+      gw-app-bar::part(brand) {
+        flex: 100000 1 0;
+        min-width: var(--triage-brand-min) !important;
+        max-width: max-content;
+        margin-inline: calc(var(--triage-logo-reach) * -1);
+      }
+
+      /* Never narrower than the page's name and count, short of the window */
+      gw-app-bar::part(nav) {
+        max-width: 100%;
+      }
+
+      /* At least the theme's button and More, which are always there */
+      gw-app-bar::part(actions) {
+        flex: 1 1 0;
+        gap: var(--triage-header-gap);
+        min-width: calc(4.625rem + var(--triage-header-gap));
+      }
+
+      /* Only with larger text, where the page's name and count take a row of
+         their own under the rest */
+      @media (max-width: 19.99rem) {
+        gw-app-bar::part(bar) {
+          reading-flow: flex-visual;
+        }
+
+        gw-app-bar::part(nav) {
+          flex-basis: 100%;
+          order: 1;
+        }
+      }
+
+      .home {
         display: flex;
+        flex-wrap: wrap;
+        /* Keeps a word that wraps clear of the clipped edge */
+        gap: 2rem var(--triage-space-2);
+        align-content: flex-start;
         align-items: center;
-        gap: 0.5rem;
+        box-sizing: border-box;
+        min-width: var(--triage-logo-target);
+        height: var(--triage-logo-target);
+        padding: var(--triage-logo-reach);
+        border-radius: var(--triage-border-radius-sm);
         color: inherit;
         font-weight: 600;
         text-decoration: none;
       }
 
-      header svg {
-        width: 1.75rem;
-        height: 1.75rem;
+      .home:focus-visible {
+        outline: var(--gw-focus-width) solid var(--gw-color-focus);
+        outline-offset: var(--gw-focus-offset);
       }
 
-      header a.nav {
-        gap: var(--triage-space-1-5);
-        padding: var(--triage-space-1-5) var(--triage-space-3);
-        border: var(--triage-border-width) solid var(--triage-border);
+      .home svg {
+        width: var(--triage-logo);
+        height: var(--triage-logo);
+      }
+
+      /* The word is whole or not there */
+      .home span {
+        min-width: 0;
+        overflow: hidden;
+        line-height: var(--triage-logo);
+        text-overflow: ellipsis;
+      }
+
+      .sidebar {
+        flex: none;
+        margin-inline-end: var(--triage-space-2);
+      }
+
+      .action::part(button) {
+        min-width: 2.25rem;
+        min-height: 2.25rem;
+        border-color: var(--triage-border);
         border-radius: var(--triage-border-radius-sm);
-        background: var(--triage-surface);
+        font-size: 1rem;
         font-weight: inherit;
       }
 
-      header .sidebar {
-        border-color: transparent;
-        background: none;
+      .action::part(icon) {
+        width: 1.15rem;
+        height: 1.15rem;
       }
 
-      header gw-theme-picker {
-        margin-left: auto;
+      .action a {
+        color: inherit;
       }
 
-      /* The command menu takes the nav link's place where it no longer fits */
-      @media (max-width: 39.99rem) {
-        header a.nav {
-          display: none;
-        }
-
-        /* The theme's name gives way first. Any less and the page's gives a
-           fraction of a pixel too, which is enough to cut it short */
-        header gw-theme-picker {
-          flex-shrink: 100000;
-        }
-
-        header button {
-          white-space: nowrap;
+      @media (min-width: 40rem) {
+        .action::part(button) {
+          padding-inline: var(--triage-space-3);
         }
       }
 
-      /* Icons alone, so the page's name and its count keep their room */
-      @media (max-width: 29.99rem) {
-        header button {
-          justify-content: center;
-          min-width: var(--gw-target-min);
-          min-height: var(--gw-target-min);
-          padding: var(--triage-space-1-5);
-        }
-
-        header button span {
-          position: absolute;
-          width: 1px;
-          height: 1px;
-          overflow: hidden;
-          clip-path: inset(50%);
-          white-space: nowrap;
-        }
+      /* The bar folds its last action first, and signing out goes last, so
+         they're written from the end and drawn and tabbed through from the
+         start */
+      gw-app-bar::part(actions) {
+        reading-flow: flex-visual;
       }
 
-      @media (max-width: 23.99rem) {
-        header {
-          flex-wrap: wrap;
-          gap: 0.5rem;
-        }
-
-        header a span {
-          position: absolute;
-          width: 1px;
-          height: 1px;
-          overflow: hidden;
-          clip-path: inset(50%);
-          white-space: nowrap;
-        }
-
-        /* Room for "Issues" and its count, whatever the page's name */
-        header triage-search {
-          flex: 1 1 9rem;
-        }
-
-        header gw-theme-picker {
-          flex: none;
-          width: 2.5rem;
-        }
+      .install {
+        order: 1;
       }
 
-      /* Only with larger text, which leaves no room for everything in a row */
-      @media (max-width: 19.99rem) {
-        header triage-search {
-          order: 1;
-          flex-basis: 100%;
-        }
+      .sign-out {
+        order: 2;
+      }
+
+      gw-app-bar::part(more) {
+        order: 3;
       }
 
       main {
@@ -210,21 +247,27 @@ export class TriageApp extends LitElement {
         dismiss-label=${t("install.dismiss")}
         .pwa=${pwa}
       ></gw-install-banner>
-      <header>
+      <gw-app-bar
+        class=${this.sidebarHidden ? "with-sidebar" : ""}
+        menu-below="0"
+        more-label=${t("more")}
+      >
         ${
           this.sidebarHidden
-            ? html`<button
-                class="sidebar icon-only"
-                aria-label=${t("homeAssistantSidebar")}
-                title=${t("homeAssistantSidebar")}
+            ? html`<gw-button
+                slot="brand"
+                class="sidebar"
+                variant="neutral"
+                appearance="plain"
+                labels="hide"
+                icon=${mdiMenu}
                 @click=${() =>
                   postToHomeAssistant({ type: "home-assistant/toggle-menu" })}
-              >
-                ${icon(mdiMenu)}
-              </button>`
+                >${t("homeAssistantSidebar")}</gw-button
+              >`
             : nothing
         }
-        <a href=${homeHref}>
+        <a slot="brand" class="home" href=${homeHref}>
           <svg viewBox="0 0 128 128" aria-hidden="true">
             <path
               fill="#3F3F46"
@@ -247,25 +290,52 @@ export class TriageApp extends LitElement {
           <span>Triage</span>
         </a>
         <triage-search></triage-search>
-        <gw-theme-picker gallery label=${t("theme")}></gw-theme-picker>
-        <a class="nav" href=${backupsHref}>
-          ${icon(mdiArchiveArrowDownOutline)} ${t("backups.title")}
-        </a>
-        ${
-          this.installable
-            ? html`<button title=${t("install.accept")} @click=${this.#install}>
-                ${icon(mdiDownload)} <span>${t("install.accept")}</span>
-              </button>`
-            : nothing
-        }
+        <gw-theme-picker
+          slot="actions"
+          gallery
+          label=${t("theme")}
+        ></gw-theme-picker>
         ${
           this.#token.value === ""
-            ? null
-            : html`<button title=${t("signOut")} @click=${this.#signOut}>
-                ${icon(mdiLogout)} <span>${t("signOut")}</span>
-              </button>`
+            ? nothing
+            : html`<gw-button
+                slot="actions"
+                data-overflow
+                class="action sign-out"
+                variant="neutral"
+                appearance="outlined"
+                labels="auto"
+                icon=${mdiLogout}
+                @click=${this.#signOut}
+                >${t("signOut")}</gw-button
+              >`
         }
-      </header>
+        ${
+          this.installable
+            ? html`<gw-button
+                slot="actions"
+                data-overflow
+                class="action install"
+                variant="neutral"
+                appearance="outlined"
+                labels="auto"
+                icon=${mdiDownload}
+                @click=${this.#install}
+                >${t("install.accept")}</gw-button
+              >`
+            : nothing
+        }
+        <gw-button
+          slot="actions"
+          data-overflow
+          class="action"
+          variant="neutral"
+          appearance="outlined"
+          labels="auto"
+          icon=${mdiArchiveArrowDownOutline}
+          ><a href=${backupsHref}>${t("backups.title")}</a></gw-button
+        >
+      </gw-app-bar>
       <main>
         ${Route.$match(this.#route.value, {
           Issues: () => html`<triage-issues></triage-issues>`,
