@@ -12,6 +12,12 @@
     <title>Triage demo</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./src/style.css" />
+    <style>
+      /* The docs page around a stage says it's made-up data */
+      [data-stage] body > gw-banner {
+        display: none;
+      }
+    </style>
     <script type="module" src="./src/demo/main.ts"></script>
   </head>
   <body>

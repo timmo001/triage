@@ -5,6 +5,7 @@ import { HttpClient } from "effect/http";
 import type * as Env from "../env.js";
 import { data } from "./data.js";
 import { fakeServer } from "./server.js";
+import { stage } from "./stage.js";
 import { demoStorage } from "./storage.js";
 import { demoThemeOptions } from "./theme.js";
 
@@ -43,7 +44,7 @@ export const turnOff = ((element: Element) => {
 export const httpClient = Layer.effect(
   HttpClient.HttpClient,
   fakeServer(data, {
-    openedAt: Date.now(),
+    openedAt: stage?.start ?? Date.now(),
     basePath: new URL(document.baseURI).pathname,
     readOnly,
   }),

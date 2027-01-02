@@ -21,6 +21,7 @@ import {
 } from "effect";
 import { toEvent } from "../src/journal/toEvent.ts";
 import { type Redact, RedactionVault, Redactor } from "../src/redact.ts";
+import { stageBootScript } from "./src/demo/boot.ts";
 import { type DemoData, marker } from "./src/demo/data.ts";
 import {
   backups,
@@ -230,12 +231,13 @@ export const data = ${JSON.stringify(data)};`,
 
   const page = yield* fs.readFileString(path.join(outDir, "demo.html"));
 
-  // Before the first paint, so the docs' theme doesn't flash in late
+  // Before the first paint, so neither the docs' theme nor leaving out the
+  // banner flashes in late
   yield* fs.writeFileString(
     path.join(outDir, "index.html"),
     page.replace(
       "</head>",
-      () => `<script>${themeBootScript(demoThemeOptions)}</script></head>`,
+      () => `<script>${stageBootScript}${themeBootScript(demoThemeOptions)}</script></head>`,
     ),
   );
   yield* fs.remove(path.join(outDir, "demo.html"));
