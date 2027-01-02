@@ -11,7 +11,14 @@ import { AtomController, registry } from "./AtomController.js";
 import { t } from "./i18n.js";
 import { pwa, staleEvent, update } from "./pwa.js";
 import { shared } from "./styles.js";
-import { backupsHref, homeHref, Route, route, token } from "./triage.js";
+import {
+  backupsHref,
+  homeHref,
+  navigate,
+  Route,
+  route,
+  token,
+} from "./triage.js";
 import { bindThemePicker } from "./theme/picker.js";
 import "@timmo001/groundwork-ui/define/gw-app-bar.ts";
 import "@timmo001/groundwork-ui/define/gw-banner.ts";
@@ -179,33 +186,10 @@ export class TriageApp extends LitElement {
         height: 1.15rem;
       }
 
-      .action a {
-        color: inherit;
-      }
-
       @media (min-width: 40rem) {
         .action::part(button) {
           padding-inline: var(--triage-space-3);
         }
-      }
-
-      /* The bar folds its last action first, and signing out goes last, so
-         they're written from the end and drawn and tabbed through from the
-         start */
-      gw-app-bar::part(actions) {
-        reading-flow: flex-visual;
-      }
-
-      .install {
-        order: 1;
-      }
-
-      .sign-out {
-        order: 2;
-      }
-
-      gw-app-bar::part(more) {
-        order: 3;
       }
 
       main {
@@ -248,6 +232,7 @@ export class TriageApp extends LitElement {
         .pwa=${pwa}
       ></gw-install-banner>
       <gw-app-bar
+        role="banner"
         class=${this.sidebarHidden ? "with-sidebar" : ""}
         menu-below="0"
         more-label=${t("more")}
@@ -295,27 +280,24 @@ export class TriageApp extends LitElement {
           gallery
           label=${t("theme")}
         ></gw-theme-picker>
-        ${
-          this.#token.value === ""
-            ? nothing
-            : html`<gw-button
-                slot="actions"
-                data-overflow
-                class="action sign-out"
-                variant="neutral"
-                appearance="outlined"
-                labels="auto"
-                icon=${mdiLogout}
-                @click=${this.#signOut}
-                >${t("signOut")}</gw-button
-              >`
-        }
+        <gw-button
+          slot="actions"
+          data-overflow
+          class="action"
+          variant="neutral"
+          appearance="outlined"
+          labels="auto"
+          icon=${mdiArchiveArrowDownOutline}
+          .href=${backupsHref}
+          @click=${this.#openBackups}
+          >${t("backups.title")}</gw-button
+        >
         ${
           this.installable
             ? html`<gw-button
                 slot="actions"
                 data-overflow
-                class="action install"
+                class="action"
                 variant="neutral"
                 appearance="outlined"
                 labels="auto"
@@ -325,16 +307,21 @@ export class TriageApp extends LitElement {
               >`
             : nothing
         }
-        <gw-button
-          slot="actions"
-          data-overflow
-          class="action"
-          variant="neutral"
-          appearance="outlined"
-          labels="auto"
-          icon=${mdiArchiveArrowDownOutline}
-          ><a href=${backupsHref}>${t("backups.title")}</a></gw-button
-        >
+        ${
+          this.#token.value === ""
+            ? nothing
+            : html`<gw-button
+                slot="actions"
+                data-overflow
+                class="action"
+                variant="neutral"
+                appearance="outlined"
+                labels="auto"
+                icon=${mdiLogout}
+                @click=${this.#signOut}
+                >${t("signOut")}</gw-button
+              >`
+        }
       </gw-app-bar>
       <main>
         ${Route.$match(this.#route.value, {
@@ -434,6 +421,15 @@ export class TriageApp extends LitElement {
 
   readonly #onStale = () => {
     this.stale = true;
+  };
+
+  /**
+   * More clicks the button itself, not the link in it, as long as `href` is
+   * set as a property: with the attribute it follows a link of its own, which
+   * reloads the page.
+   */
+  readonly #openBackups = (event: Event) => {
+    if (event.composedPath()[0] === event.currentTarget) navigate(backupsHref);
   };
 
   /** Through the banner, so turning the prompt down here counts there too. */
