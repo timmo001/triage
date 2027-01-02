@@ -1,19 +1,30 @@
 import { describe, expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { makeRedact, redactGeneric, tokenize } from "./redact.js";
+import {
+  makeRedact,
+  redactGeneric,
+  type Redaction,
+  tokenize,
+} from "./redact.js";
 
 const names = { users: ["alex"], hosts: ["laptop"] };
-const kept: Array<string> = [];
+const kept: Array<Redaction> = [];
 
 /** Redaction with placeholders, and with the tokens a machine's collector uses. */
 const redacts = [
   makeRedact(names),
   makeRedact(
     names,
-    tokenize(new Uint8Array(32).fill(7), ({ value }) => kept.push(value)),
+    tokenize(new Uint8Array(32).fill(7), (redaction) => kept.push(redaction)),
   ),
 ];
+
+const isNotBare = ({ kind, value }: Redaction) =>
+  value === "" ||
+  /<[a-z]+(:|>)/.test(value) ||
+  /^[\s"'([{]/.test(value) ||
+  (kind === "ip" ? /[\s"')\]}.,;]$/ : /[\s"')\]}.,;:]$/).test(value);
 
 type Strings = ReturnType<typeof gen.string>;
 
@@ -350,18 +361,91 @@ describe("redact", () => {
     ),
   );
 
+  const existingMark = gen.constantFrom(
+    "<ip>",
+    "<ip:71d0a3c2e94b>",
+    "<user:277dbbce2770>",
+    "<serial:277dbbce2770>",
+    "<ssid:d5ad97f2a8e5>",
+    "<redacted>",
+  );
+
+  const markedValue = gen
+    .tuple(
+      gen.constantFrom("password", "token", "serial", "ssid", "SSID"),
+      gen.constantFrom("=", ": ", " "),
+      gen.constantFrom("", '"', "'"),
+      existingMark,
+      gen.constantFrom(" ", ""),
+      text(mixed, 4, 10),
+      gen.constantFrom(true, false),
+    )
+    .map(([label, sep, quote, mark, gap, extra, markFirst]): Planted => {
+      const sepFor =
+        label.toLowerCase() === "ssid" ? sep : sep === " " ? "=" : sep;
+
+      const inner = markFirst
+        ? `${mark}${gap}${extra}`
+        : `${extra}${gap}${mark}`;
+
+      return {
+        secrets: [extra],
+        written: `${label}${sepFor}${quote}${inner}${quote}`,
+      };
+    });
+
   propTest(
-    "changes nothing when it redacts its own output, and keeps only real values",
+    "hides text around existing marks inside and outside quotes without eating the line",
+    property(
+      gen.constantFrom("password", "token", "serial", "ssid", "SSID"),
+      gen.constantFrom("=", ": ", " "),
+      gen.constantFrom("", '"', "'"),
+      existingMark,
+      gen.constantFrom(" ", ""),
+      text(mixed, 6, 12),
+      gen.constantFrom(true, false),
+      (label, sep, quote, mark, gap, secret, markFirst) => {
+        const sepFor =
+          label.toLowerCase() === "ssid" ? sep : sep === " " ? "=" : sep;
+
+        const inner = markFirst
+          ? `${mark}${gap}${secret}`
+          : `${secret}${gap}${mark}`;
+
+        // Unquoted space-separated text stops at the space, so test gap="" when unquoted
+        const value =
+          quote === "" ? `${mark}${secret}` : `${quote}${inner}${quote}`;
+
+        const line = `${label}${sepFor}${value} msg="hello" host="db"`;
+
+        kept.length = 0;
+
+        for (const redact of redacts) {
+          const result = redact(line);
+
+          expect(result).toContain(mark);
+          expect(result.toLowerCase()).not.toContain(secret.toLowerCase());
+          expect(result).toContain('msg="hello" host="db"');
+          expect(redact(result)).toBe(result);
+        }
+
+        expect(kept.filter(isNotBare)).toEqual([]);
+      },
+    ),
+  );
+
+  propTest(
+    "changes nothing when it redacts its own output, and keeps only bare values",
     property(
       words,
       before,
-      gen.oneOf(Object.values(kinds)),
+      gen.oneOf([...Object.values(kinds), markedValue]),
       after,
-      gen.oneOf(Object.values(kinds)),
+      gen.oneOf([...Object.values(kinds), markedValue]),
       sensitiveKey,
       gen.constantFrom("text", "JSON", "cut-short JSON", "a Python dictionary"),
       (start, opening, first, end, second, key, written) => {
-        const said = `${start}${opening}${first.written}${end} ${second.written}`;
+        const said = `${start}${opening}${first.written}${end} ${second.written} msg="hello" host="db"`;
         const json = JSON.stringify({ said, [key]: second.written, last: 2 });
 
         const line = {
@@ -381,7 +465,7 @@ describe("redact", () => {
           expect(redactGeneric(once)).toBe(once);
         }
 
-        expect(kept.filter((value) => /<[a-z]+(:|>)/.test(value))).toEqual([]);
+        expect(kept.filter(isNotBare)).toEqual([]);
       },
     ),
   );

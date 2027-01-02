@@ -13,12 +13,13 @@ export type Hide = (secrecy: Secrecy, value: string) => string;
 type Named = Secrecy | "auth";
 
 const secretKey =
-  /(?:(?:password|passwd|passphrase|secret|token|(?:api|private|client)_?key|(?:^|_)pwd|(?:^|_)o?authorization)s?(?:_(?:access_)?(?:key|value|hash))?|(?:^|_)o?auths?_(?:access_)?(?:key|value|hash))_*$/;
+  /(?:(?:password|passwd|passphrase|secret|token|(?:api|private|client)_?key(?:_?data)?|(?:^|_)pwd|(?:^|_)o?authorization|(?:^|_)(?:set_)?cookie)s?(?:_(?:access_)?(?:key|value|hash))?|(?:^|_)o?auths?_(?:access_)?(?:key|value|hash))_*$/;
 
 const authKey = /(?:^|_)o?auths?_*$/;
 
 /** A secret's shorter names, which only say so inside an `auth` object. */
-const secretInAuth = /^(?:pass|keys?|credentials?|bearer|basic)$/i;
+const secretInAuth =
+  /^(?:pass|keys?|credentials?|bearer|basic|code|pin|t?otp|session|cookies?|jwt|signature|digest|refresh|access)$/i;
 
 const serialKey = /(?:^|_)serials?(?:_?(?:number|num|no|nr))?_*$/;
 
@@ -32,7 +33,7 @@ const ssidKey = new RegExp(
 
 /** Anything a key must hold to be worth a closer look. */
 const mayBeLabelled =
-  /passw|passphrase|pwd|secret|token|(?:api|private|client)[^a-z]?key|auth|serial|ssid/i;
+  /passw|passphrase|pwd|secret|token|(?:api|private|client)[^a-z]?key|auth|serial|ssid|cookie/i;
 
 /** Names that are about an error, not what a token is, as in `invalid_token`. */
 export const wrong = "invalid|bad|missing|expired|unexpected|unknown|wrong|no";
@@ -47,7 +48,7 @@ const wordsOf = (key: string) =>
 
 /** What a key's value is, such as a secret for `access_token` or `clientSecret`. */
 const secrecyOf = (key: string): Named | undefined => {
-  if (!mayBeLabelled.test(key)) {
+  if (key.includes("<") || !mayBeLabelled.test(key)) {
     return undefined;
   }
 
@@ -65,7 +66,8 @@ const secrecyOf = (key: string): Named | undefined => {
 };
 
 /** A number of `tokens` is how many there are, but a `token` may be a PIN. */
-const isCount = (key: string) => /(?:token|secret|password)s$/i.test(key);
+const isCount = (key: string) =>
+  /(?:token|secret|password|cookie)s$/i.test(key);
 
 /** What a folder starts with, as `pwd` is the working directory too. */
 export const folder = String.raw`(?:\\*["'])?(?:[/~]|[a-z]:(?:[\\/]|$))`;
@@ -302,11 +304,14 @@ export const redactJson = (
 };
 
 /** A quoted key and its separator, at any depth of escaping. */
-const quotedKey = /(?<!\\)(\\*)(["'])([^"'\\\n]{1,64})\1\2\s*(?::|=>?)\s*/g;
+const quotedKey = /(?<!\\)(\\*)(["'])([^"'\\\n<>]{1,64})\1\2\s*(?::|=>?)\s*/g;
 
-const openingQuote = /[bu]?(\\*)(["'])/iy;
+const openingQuote = /(?:[rbfu]{1,2})?(\\*)(?:("""|''')|(["']))/iy;
 const shortString = /\\*["']([^"'\\\n]{1,64})\\*["']/y;
 const bareValue = /[^\s,;{}[\]()"'\\]+/y;
+
+const nameKeyAhead =
+  /(?<!\\)(\\*)(["'])(?:name|key)\1\2\s*(?::|=>?)\s*\\*["']([^"'\\\n]{1,64})\\*["']/;
 
 /** Enough of a value to see whether it's a folder. */
 const folderLength = 8;
@@ -342,10 +347,10 @@ const closingQuote = (
 
 /**
  * Where the bracket opened at `from` is closed, or the text's end. Those in
- * quotes don't count.
+ * quotes don't count. Pass `initialDepth = 1` when already inside the bracket.
  */
-const closingBracket = (text: string, from: number) => {
-  let depth = 0;
+const closingBracket = (text: string, from: number, initialDepth = 0) => {
+  let depth = initialDepth;
   let slashes = 0;
 
   for (let at = from; at < text.length; at++) {
@@ -357,13 +362,18 @@ const closingBracket = (text: string, from: number) => {
     }
 
     if (character === '"' || character === "'") {
-      const closing = closingQuote(text, at + 1, character, slashes);
+      const triple =
+        slashes === 0 && text.startsWith(character.repeat(3), at)
+          ? character.repeat(3)
+          : character;
+
+      const closing = closingQuote(text, at + triple.length, triple, slashes);
 
       if (closing === -1) {
         return text.length;
       }
 
-      at = text.indexOf(character, closing);
+      at = text.indexOf(triple, closing) + triple.length - 1;
     } else if ("{[(".includes(character)) {
       depth++;
     } else if ("}])".includes(character) && --depth === 0) {
@@ -389,8 +399,9 @@ export const redactQuotedKeys = (text: string, hide: Hide): string => {
   let copied = 0;
   // Where the last `auth` object ends
   let authEnd = 0;
-  // What the next key's value is, when it's `value` and this one named it
+  // What `value` is called in the current `{...}`, and where that object ends
   let named: string | undefined;
+  let namedEnd = 0;
 
   const replace = (from: number, to: number, shown: string) => {
     result += text.slice(copied, from) + shown;
@@ -407,18 +418,32 @@ export const redactQuotedKeys = (text: string, hide: Hide): string => {
   ) {
     const [found, slashes = "", quote = "", key = ""] = match;
     const from = match.index + found.length;
-    const label = (key === "value" ? named : undefined) ?? key;
+
+    if (match.index >= namedEnd) {
+      named = undefined;
+    }
+
+    if (key === "value" && named === undefined) {
+      namedEnd = closingBracket(text, from, 1);
+      named = nameKeyAhead.exec(text.slice(from, namedEnd))?.[3] ?? "";
+    }
+
+    const label = (key === "value" && named ? named : undefined) ?? key;
 
     const secrecy =
       match.index < authEnd && secretInAuth.test(label)
         ? "secret"
         : secrecyOf(label);
 
-    named = undefined;
-
     if (key === "name" || key === "key") {
       shortString.lastIndex = from;
-      named = shortString.exec(text)?.[1];
+
+      const candidate = shortString.exec(text)?.[1];
+
+      if (candidate !== undefined && secrecyOf(candidate) !== undefined) {
+        named = candidate;
+        namedEnd = closingBracket(text, from, 1);
+      }
     }
 
     if (
@@ -447,12 +472,13 @@ export const redactQuotedKeys = (text: string, hide: Hide): string => {
     if (opening !== null) {
       const start = from + opening[0].length;
       const depth = opening[1]?.length ?? 0;
-      const closing = closingQuote(text, start, opening[2] ?? "", depth);
+      const openQuote = opening[2] ?? opening[3] ?? "";
+      const closing = closingQuote(text, start, openQuote, depth);
       const end = closing === -1 ? text.length : closing;
 
       // Past the closing quote too, so it isn't read as opening a key
       const after =
-        closing === -1 ? end : text.indexOf(opening[2] ?? "", end) + 1;
+        closing === -1 ? end : text.indexOf(openQuote, end) + openQuote.length;
 
       replace(
         start,

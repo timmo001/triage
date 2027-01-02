@@ -129,40 +129,67 @@ export const redactDashedIps = (text: string, mark: Mark = placeholder) =>
  */
 const marks = String.raw`<(?:(?:${Kind.literals.join("|")})(?::[0-9a-f]{${tokenLength}})?|redacted|uuid|id)>(?<!<ssid>(?=[^<]*</ssid))`;
 
-/**
- * A labelled value that's already marked, which ends there: what it replaced
- * may have been quoted, and have had more right after it.
- */
-const ownMark = (kind: "serial" | "ssid") =>
-  `["']?<${kind}(?::[0-9a-f]{${tokenLength}})?>`;
-
 const markOrText = new RegExp(`(${marks})`);
 
-/** Nothing but ASCII punctuation, such as the quotes around a mark. */
-const onlyPunctuation = /^[\s!-/:-@[-`{-~]*$/;
+/** Strip surrounding quotes, brackets and trailing punctuation from a kept value. */
+const bareValue = (value: string) =>
+  value.replace(/^[\s"'([{]+|[\s"')\]}.,;:]+$/g, "");
+
+/** Leading and trailing delimiter punctuation that stays readable around a mark. */
+const delimiterEdges = /^([\s"'([{]*)(.*?)([\s"')\]}.,;:]*)$/s;
+
+/** Matching outer quotes around a value, with optional trailing non-space text. */
+const quotedOuter = /^(["'])(.*)\1(\S*)$/s;
+
+const hidePart = (secrecy: Secrecy, part: string, mark: Mark): string => {
+  const [, lead = "", core = "", trail = ""] = delimiterEdges.exec(part) ?? [];
+
+  if (core === "") {
+    return part;
+  }
+
+  return secrecy === "secret"
+    ? `${lead}<redacted>${trail}`
+    : `${lead}${mark(secrecy, core)}${trail}`;
+};
+
+const hideWithMarks = (secrecy: Secrecy, text: string, mark: Mark): string =>
+  text
+    .split(markOrText)
+    .map((part, index) =>
+      index % 2 === 1 ? part : hidePart(secrecy, part, mark),
+    )
+    .join("")
+    .replace(/<redacted>(?:\s*<redacted>)+/g, "<redacted>");
 
 /**
  * Cover a secret, or mark a serial number or network name. Marks already in it
  * stay as they are, and only what's around them is hidden.
  */
 const hide = (secrecy: Secrecy, value: string, mark: Mark): string => {
-  const show = (part: string) =>
-    secrecy === "secret" ? "<redacted>" : mark(secrecy, part);
-
   if (value.trim() === "") {
     return value;
   }
 
-  const parts = value.split(markOrText);
+  if (!markOrText.test(value)) {
+    if (secrecy === "secret") {
+      return "<redacted>";
+    }
 
-  return parts.length === 1
-    ? show(value)
-    : parts
-        .map((part, index) =>
-          index % 2 === 1 || onlyPunctuation.test(part) ? part : show(part),
-        )
-        .join("")
-        .replace(/(?:<redacted>){2,}/g, "<redacted>");
+    const core = bareValue(value);
+
+    return core === "" ? value : mark(secrecy, core);
+  }
+
+  const quoted = quotedOuter.exec(value);
+
+  if (quoted !== null) {
+    const [, quote = "", inner = "", tail = ""] = quoted;
+
+    return `${quote}${hideWithMarks(secrecy, inner, mark)}${quote}${tail === "" ? "" : hideWithMarks(secrecy, tail, mark)}`;
+  }
+
+  return hideWithMarks(secrecy, value, mark);
 };
 
 const fixed =
@@ -193,38 +220,42 @@ const labelled = (pattern: RegExp, secrecy: Secrecy): Rule => {
 
         const start = label.length + separator.length;
 
-        return (
-          match.slice(0, start) +
-          hide(secrecy, match.slice(start), (kind, value) =>
-            // The value alone, without its quotes or what follows it
-            mark(kind, value.replace(/^["']|["',;]{1,3}$/g, "") || value),
-          )
-        );
+        return match.slice(0, start) + hide(secrecy, match.slice(start), mark);
       },
     );
 };
 
 /**
- * A labelled secret's value: a whole PEM key, quoted, spaces and all, or up to
- * a space.
+ * A labelled secret's value: a whole PEM key (encrypted or cut short), a YAML
+ * block scalar, quoted (spaces and all), or up to a space.
  */
-const secretValue = String.raw`(?:["']?<redacted>|["']?-----BEGIN [^-]+-----[^-]*(?:-----END [^-]+-----["']?)?|(["'])(?:\\.|(?!\3)[^\\\n])*\3\S*|\S+)`;
+const secretValue = String.raw`(?:(?:["']?|[|>][+-]?\d*[ \t]*\n[ \t]*)-----BEGIN [^\n-]+-----[\s\S]*?(?:-----END [^\n-]+-----["']?|$)|[|>][+-]?\d*[ \t]*(?:\n(?:[ \t]+[^\n]*|[ \t]*(?=\n[ \t]+\S)))+|(["'])(?:\\.|(?!\3)[^\\\n])*\3\S*|\S+)`;
 
-const secretName = String.raw`password|passwd|passphrase|secret|token|(?:api|private|client)[_-]?key|pwd(?!\s*[=:]\s*${folder})`;
+const secretSuffix = String.raw`(?:[_-]?(?:access[_-])?(?:key|value|hash))?`;
+
+const secretName = String.raw`(?:password|passwd|passphrase|secret|token|(?:api|private|client)[_-]?key(?:[_-]?data)?)${secretSuffix}|pwd(?![ \t]*[=:][ \t]*${folder})`;
+
+/** Command-line secret flag, such as `--password` or `--api-key`, excluding `wrong`. */
+const cliFlag = String.raw`--?(?!(?:${wrong})[-_])(?:[a-z0-9]+[-_])?(?:password|passwd|passphrase|secret|token|(?:api|private|client)[_-]?key(?:[_-]?data)?)${secretSuffix}`;
 
 /** An Authorization header's schemes that are followed by credentials. */
 const scheme =
   "Basic|Digest|Token|Negotiate|NTLM|Hawk|OAuth|Api-?Key|DPoP|HOBA|JWT|Bot|PrivateToken|Signature|SharedKey(?:Lite)?|SCRAM-SHA-\\d+|AWS4-HMAC-SHA256";
 
 /** A secret's name where a longer one in camel case ends. */
-const camelName = String.raw`Password|Passwd|Passphrase|Secret|Token|(?:Api|Private|Client)[_-]?[Kk]ey|Pwd(?!\s*[=:]\s*${folder})`;
+const camelName = String.raw`(?:Password|Passwd|Passphrase|Secret|Token|(?:Api|Private|Client)[_-]?[Kk]ey(?:[_-]?[Dd]ata)?)(?:(?:Access)?(?:Key|Value|Hash))?|Pwd(?![ \t]*[=:][ \t]*${folder})`;
 
 /** Credentials: a list such as `username="x", realm="y"`, or a word. */
-const parameter = String.raw`[\w-]+\s*=\s*(?:\\*"[^"\n]*"|[^\s,"']*)`;
-const credentials = String.raw`${parameter}(?:\s*,\s*${parameter})*|[^\s"',]+`;
+const parameter = String.raw`[\w-]+[ \t]*=[ \t]*(?:\\*"[^"\n]*"|[^\s,"']*)`;
+const credentials = String.raw`${parameter}(?:[ \t]*,[ \t]*${parameter})*|[^\s"',]+`;
 
 const schemeAndCredentials = new RegExp(
-  String.raw`\b(auth(?:orization)?\s*[=:]\s*(${scheme})\s+)(${credentials})`,
+  String.raw`\b(auth(?:orization)?[ \t]*[=:][ \t]*(${scheme})[ \t]+)(${credentials})`,
+  "gi",
+);
+
+const cliListArg = new RegExp(
+  String.raw`((['"])(${cliFlag})\2[ \t]*,[ \t]*(['"]))(?!--?[\w-])((?:\\.|(?!\4)[^\\\n])*)(\4)`,
   "gi",
 );
 
@@ -233,11 +264,44 @@ const labels: ReadonlyArray<Rule> = [
   // Before the rest, which would take a quoted value's closing quote.
   (text, mark) =>
     redactQuotedKeys(text, (secrecy, value) => hide(secrecy, value, mark)),
-  // Credentials in a URL, as in a private Git repository's address.
+  // Credentials in a URL, as in a private Git repository's address, even when
+  // the password itself contains `@`.
   (text, mark) =>
     text.replace(
-      /(?<=\b[a-z][a-z0-9+.-]*:\/\/)([^\s/@]+)@/gi,
+      /(?<=\b[a-z][a-z0-9+.-]*:\/\/)([^\s/]+)@/gi,
       (_, user: string) => `${hide("secret", user, mark)}@`,
+    ),
+  // HTTP Cookie and Set-Cookie headers.
+  (text, mark) =>
+    text.replace(
+      /(^|[\s(])(?:(["'])((?:set-)?cookie[ \t]*:[ \t]*)((?:\\.|(?!\2)[^\\\n])*)(\2)|((?:set-)?cookie[ \t]*:[ \t]*)([^\n]+))/gim,
+      (
+        _,
+        lead: string,
+        quote: string | undefined,
+        quotedHeader: string | undefined,
+        quotedValue: string | undefined,
+        close: string | undefined,
+        header: string | undefined,
+        value: string | undefined,
+      ) =>
+        quote !== undefined
+          ? `${lead}${quote}${quotedHeader}${hide("secret", quotedValue ?? "", mark)}${close}`
+          : `${lead}${header}${hide("secret", value ?? "", mark)}`,
+    ),
+  // Command-line flag in a quoted list, as in `['--password', 'x']`.
+  (text, mark) =>
+    text.replace(
+      cliListArg,
+      (
+        _,
+        before: string,
+        _q1: string,
+        _flag: string,
+        _q2: string,
+        value: string,
+        close: string,
+      ) => `${before}${hide("secret", value, mark)}${close}`,
     ),
   (text, mark) =>
     text.replace(
@@ -256,23 +320,39 @@ const labels: ReadonlyArray<Rule> = [
     ),
   labelled(
     new RegExp(
-      String.raw`\b(${secretName}|auth(?:orization)?)(\s*[=:]\s*)${secretValue}`,
+      String.raw`\b(${secretName}|auth(?:orization)?)([ \t]*[=:][ \t]*)${secretValue}`,
       "gi",
     ),
     "secret",
   ),
-  // A label that ends a longer name, such as access_token= or GITHUB_TOKEN=.
+  // Command-line flag followed by a space and its value, not `=`/`:` or the next flag.
   labelled(
     new RegExp(
-      String.raw`(?<=_)(?<!(?<![a-z])(?:${wrong})_)(${secretName})(\s*[=:]\s*)${secretValue}`,
+      String.raw`(?<=^|[\s"'(\[])(${cliFlag})([ \t]+)(?![=:](?:\s|$)|--?[\w-])${secretValue}`,
       "gi",
+    ),
+    "secret",
+  ),
+  // A label that ends a longer name, such as access_token= or AWS_SECRET_ACCESS_KEY=.
+  labelled(
+    new RegExp(
+      String.raw`(?<=_)(?<!(?<![a-z])(?:${wrong})_)(${secretName})([ \t]*[=:][ \t]*)${secretValue}`,
+      "gi",
+    ),
+    "secret",
+  ),
+  // Uppercase environment names without an underscore, such as PGPASSWORD=.
+  labelled(
+    new RegExp(
+      String.raw`(?<=\b(?!(?:${wrong})_?)[A-Z]{2,20})((?:PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN)(?:_(?:ACCESS_)?(?:KEY|VALUE|HASH))?)([ \t]*=[ \t]*)${secretValue}`,
+      "g",
     ),
     "secret",
   ),
   // Or clientSecret:, but not an error's class, such as InvalidToken:.
   labelled(
     new RegExp(
-      String.raw`(${camelName})(?<=\b(?!(?:${wrong})[A-Z])[a-z]\w{0,64}(?:${camelName}))(\s*[=:]\s*)${secretValue}`,
+      String.raw`(${camelName})(?<=\b(?!(?:${wrong})[A-Z])[a-z]\w{0,64}(?:${camelName}))([ \t]*[=:][ \t]*)${secretValue}`,
       "g",
     ),
     "secret",
@@ -280,7 +360,7 @@ const labels: ReadonlyArray<Rule> = [
   // Before addresses and the like, so the whole value is what's marked.
   labelled(
     new RegExp(
-      String.raw`\b(serial(?:[\s_-]*number)?)(\s*[=:]\s*)(?:${ownMark("serial")}|\S+)`,
+      String.raw`\b(serial(?:[ \t_-]*number)?)([ \t]*[=:][ \t]*)(?:(['"])(?:\\.|(?!\3)[^\\\n])*\3|["']?[^\s&"']+)`,
       "gi",
     ),
     "serial",
@@ -288,24 +368,37 @@ const labels: ReadonlyArray<Rule> = [
   // Not when a quote closes right after it, as a quoted key or value does.
   labelled(
     new RegExp(
-      String.raw`\b(ssid\b|ssid(?!\w*(?:${aboutNetwork})\b)\w+(?=\s*[=:]))(?!\\*["'](?:[^\w\u0080-\uffff]|$))(\s*[=:]?\s*)(?:${ownMark("ssid")}|(['"]).*?\3|\S+)`,
+      String.raw`\b(e?ssid\b|(?:[a-z0-9]+_)?e?ssid(?!\w*(?:${aboutNetwork})\b)\w*(?=[ \t]*[=:]))(?!\\*["'](?:[^\w\u0080-\uffff]|$))([ \t]*[=:]?[ \t]*)(?:(['"])(?:\\.|(?!\3)[^\\\n])*\3|["']?[^\s&"']+)`,
       "gi",
     ),
     "ssid",
   ),
 ];
 
+/** Quick check for whether any labelled rule could match `text`. */
+const hasLabel =
+  /passw|passphrase|pwd|secret|token|(?:api|private|client)[^a-z]?key|auth|serial|ssid|bearer|cookie|:\/\//i;
+
+const applyLabels: Rule = (text, mark) =>
+  hasLabel.test(text)
+    ? labels.reduce((result, rule) => rule(result, mark), text)
+    : text;
+
 const rules: ReadonlyArray<Rule> = [
-  ...labels,
+  applyLabels,
   // An email address, but not a templated unit's name, such as
   // getty@tty1.service or sshd@3-10.0.0.1:22-10.0.0.2:51234.service, whose
   // instance can hold dots, colons and escapes before its unit type. It starts
   // where a word does, or right after another address.
-  marked(
-    /(?:(?<![\w.+-])|(?<=@[\w.-]{1,255})(?=[.+]))[\w.+-]+@(?![\w.:\\@-]{0,255}\.(?:service|socket|timer|target|mount|automount|scope|slice|path|swap|device)(?![\w-]))[\w-]+(?:\.[\w-]+)*\.[\w-]+(?![\w-]|\.[\w-])/g,
-    "email",
-  ),
-  fixed(/\/home\/[^/\s]+/g, "~"),
+  (text, mark) =>
+    text.includes("@")
+      ? text.replace(
+          /(?:(?<![\w.+-])|(?<=@[\w.-]{1,255})(?=[.+]))[\w.+-]+@(?![\w.:\\@-]{0,255}\.(?:service|socket|timer|target|mount|automount|scope|slice|path|swap|device)(?![\w-]))[\w-]+(?:\.[\w-]+)*\.[\w-]+(?![\w-]|\.[\w-])/g,
+          (value) => mark("email", value),
+        )
+      : text,
+  (text) =>
+    text.includes("/home/") ? text.replace(/\/home\/[^/\s]+/g, "~") : text,
   // Whatever it runs into, which may be more of an ID.
   fixed(
     /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[0-9a-z]*/gi,
@@ -320,17 +413,23 @@ const rules: ReadonlyArray<Rule> = [
     /(?<![\w:])(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?:%\w+)?(?!\w|:[0-9a-f:])/gi,
     "ip",
   ),
-  marked(
-    /(?<![\w:])(?=[0-9a-f:]*[0-9a-f])(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?(?:%\w+)?(?!\w|:[0-9a-f:])/gi,
-    "ip",
-  ),
+  (text, mark) =>
+    text.includes("::")
+      ? text.replace(
+          /(?<![\w:])(?=[0-9a-f:]*[0-9a-f])(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?(?:%\w+)?(?!\w|:[0-9a-f:])/gi,
+          (value) => mark("ip", value),
+        )
+      : text,
   fixed(/\b[0-9a-f]{32,}\b/gi, "<id>"),
   fixed(/\b[A-Za-z0-9+_-]{40,}={0,2}/g, "<redacted>"),
   // One of 40 or so that starts with +, where \b doesn't.
-  fixed(
-    /(?<![\w+-])\+(?=[+-]?\w)(?:[\w+-]{39,}={0,2}|(?:[\w+-]{38}=|[\w+-]{37}==)(?![\w+=-]))/g,
-    "+<redacted>",
-  ),
+  (text) =>
+    text.includes("+")
+      ? text.replace(
+          /(?<![\w+-])\+(?=[+-]?\w)(?:[\w+-]{39,}={0,2}|(?:[\w+-]{38}=|[\w+-]{37}==)(?![\w+=-]))/g,
+          "+<redacted>",
+        )
+      : text,
   // Account and list IDs, such as a Google Tasks list's: 16 or more letters
   // and digits mixing upper and lower case and digits, which words don't.
   fixed(
@@ -338,9 +437,6 @@ const rules: ReadonlyArray<Rule> = [
     "<id>",
   ),
 ];
-
-/** How often text is gone over before it's taken as settled. */
-const maxPasses = 5;
 
 /**
  * A short word or number, as most of JSON's keys and values are, which only
@@ -380,10 +476,7 @@ const labelsOf: Labels = (before, bracket) => {
   }
 
   for (const next of [bracket, `${bracket}"`, `${bracket}'`]) {
-    const shown = labels.reduce(
-      (result, rule) => rule(result, placeholder),
-      before + next,
-    );
+    const shown = applyLabels(before + next, placeholder);
 
     if (!shown.endsWith(next)) {
       return /<redacted>[\\"']*$/.test(shown) ? "secret" : "other";
@@ -418,10 +511,10 @@ export const makeRedact = (
 
   const all = [...rules, ...names];
 
-  const once = (text: string): string =>
+  const redact = (text: string): string =>
     redactJson(
       text,
-      once,
+      redact,
       (secrecy, value) => hide(secrecy, value, mark),
       labelsOf,
     ) ??
@@ -430,24 +523,7 @@ export const makeRedact = (
       text,
     );
 
-  // A mark is shorter than what it replaced and may leave its quotes behind,
-  // so what's around it can read differently. Going over changed text again
-  // until it settles means redacting it later, as notes are, changes nothing.
-  return (text: string): string => {
-    let result = text;
-
-    for (let pass = 0; pass < maxPasses; pass++) {
-      const next = once(result);
-
-      if (next === result) {
-        break;
-      }
-
-      result = next;
-    }
-
-    return result;
-  };
+  return redact;
 };
 
 export type Redact = ReturnType<typeof makeRedact>;
