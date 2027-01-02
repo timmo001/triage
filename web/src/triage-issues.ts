@@ -68,6 +68,7 @@ import {
   removeIssues,
   type RowHeights,
   rowHeights,
+  searchIssues,
   tokenValues,
 } from "./triage.js";
 import {
@@ -837,6 +838,7 @@ export class TriageIssues extends LitElement {
   #refresh() {
     registry.refresh(issueList);
     registry.refresh(issueCounts);
+    registry.refresh(searchIssues);
     registry.refresh(hosts);
     registry.refresh(collection);
   }
