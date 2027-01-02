@@ -18,7 +18,9 @@ import {
   issueHref,
   mergeIssues,
   navigate,
+  refreshIssueEventsIfReachable,
   restoreMergeSuggestion,
+  uncertainOutcome,
 } from "./triage.js";
 import {
   ago,
@@ -306,13 +308,14 @@ export class TriageMergeSuggestions extends LitElement {
       async () => {
         registry.set(mergeIssues, {
           payload: { ids: [page, other.id] },
-          reactivityKeys: ["issues"],
         });
 
         const exit = await run(mergeIssues);
 
         if (Exit.isSuccess(exit)) {
           kept = exit.value.id;
+        } else if (uncertainOutcome(exit.cause)) {
+          registry.set(refreshIssueEventsIfReachable, page);
         }
 
         return failureOf(t("failed.merge"), exit);
@@ -339,7 +342,6 @@ export class TriageMergeSuggestions extends LitElement {
       async () => {
         registry.set(dismissMergeSuggestion, {
           params: { id: this.issueId, otherId: other.id },
-          reactivityKeys: ["issues"],
         });
 
         return failureOf(
@@ -364,7 +366,6 @@ export class TriageMergeSuggestions extends LitElement {
       async () => {
         registry.set(restoreMergeSuggestion, {
           params: { id: this.issueId, otherId: other.id },
-          reactivityKeys: ["issues"],
         });
 
         return failureOf(t("failed.undo"), await run(restoreMergeSuggestion));

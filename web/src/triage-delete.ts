@@ -8,10 +8,10 @@ import { Cause, Option, Predicate } from "effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, query, state } from "lit/decorators.js";
-import { AtomController, registry } from "./AtomController.js";
+import { AtomController } from "./AtomController.js";
 import { t } from "./i18n.js";
 import { shared } from "./styles.js";
-import { backups, backupsHref, homeHref } from "./triage.js";
+import { backups, backupsHref, homeHref, refreshBackups } from "./triage.js";
 import { failureText } from "./ui.js";
 import "@timmo001/groundwork-ui/define/gw-alert.ts";
 import "@timmo001/groundwork-ui/define/gw-button.ts";
@@ -111,7 +111,7 @@ export class TriageDelete extends LitElement {
     this.confirmation = confirmation;
     this.stopped = undefined;
     this.progress = "";
-    registry.refresh(backups);
+    refreshBackups();
     await this.updateComplete;
     this.surface?.show(anchor);
   }

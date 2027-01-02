@@ -74,11 +74,13 @@ import {
   issueEvents,
   issueHref,
   navigate,
+  refreshIssueEventsIfReachable,
   removeEvents,
   removeIssues,
   setLabel,
   setStatus,
   tokenValues,
+  uncertainOutcome,
   unmergeIssue,
 } from "./triage.js";
 import {
@@ -842,6 +844,10 @@ export class TriageIssue extends LitElement {
   }
 
   #ask(event: MouseEvent, confirmation: Confirmation) {
+    if (this.#action.busy) {
+      return;
+    }
+
     if (event.currentTarget instanceof Element) {
       void this.confirm?.ask(event.currentTarget, confirmation);
     }
@@ -1232,7 +1238,6 @@ export class TriageIssue extends LitElement {
       registry.set(setStatus, {
         params: { id },
         payload: { status, ...(note !== "" && { note }) },
-        reactivityKeys: ["issues"],
       });
 
       const exit = await run(setStatus);
@@ -1244,13 +1249,16 @@ export class TriageIssue extends LitElement {
   }
 
   #saveNote(id: string) {
-    return this.#action.run("status", "note", async () => {
-      const text = this.note.trim();
+    const text = this.note.trim();
 
+    if (text === "") {
+      return Promise.resolve(false);
+    }
+
+    return this.#action.run("status", "note", async () => {
       registry.set(addNote, {
         params: { id },
         payload: { text },
-        reactivityKeys: ["issues"],
       });
 
       const exit = await run(addNote);
@@ -1277,13 +1285,14 @@ export class TriageIssue extends LitElement {
       registry.set(unmergeIssue, {
         params: { id },
         payload: { fingerprint },
-        reactivityKeys: ["issues"],
       });
 
       const exit = await run(unmergeIssue);
 
       if (Exit.isSuccess(exit)) {
         registry.refresh(issueEvents(this.issueId));
+      } else if (uncertainOutcome(exit.cause)) {
+        registry.set(refreshIssueEventsIfReachable, this.issueId);
       }
 
       return failureOf(t("failed.unmerge"), exit);
@@ -1295,7 +1304,6 @@ export class TriageIssue extends LitElement {
       registry.set(setLabel, {
         params: { id },
         payload: { label },
-        reactivityKeys: ["issues"],
       });
 
       return failureOf(t("failed.label"), await run(setLabel));

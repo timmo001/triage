@@ -1260,7 +1260,6 @@ export class TriageIssues extends LitElement {
     return this.#action.run("selection", "merge", async () => {
       registry.set(mergeIssues, {
         payload: { ids },
-        reactivityKeys: ["issues"],
       });
 
       const exit = await run(mergeIssues);
@@ -1274,6 +1273,10 @@ export class TriageIssues extends LitElement {
   }
 
   #askDelete(event: MouseEvent, ids: ReadonlyArray<string>) {
+    if (this.#action.busy) {
+      return;
+    }
+
     const loaded =
       AsyncResult.getOrElse(this.#issues.value, () => undefined)?.items ?? [];
 

@@ -62,6 +62,7 @@
   "error.generic": "Algo salió mal.",
   "error.unreachable": "No se pudo conectar con el servidor de triage.",
   "error.server": "El servidor de triage tuvo un problema.",
+  "error.uncertain": "Es posible que el cambio se haya aplicado. Revisa la página antes de intentarlo de nuevo.",
   "failed.resolve": "No se pudo resolver",
   "failed.mute": "No se pudo silenciar",
   "failed.reopen": "No se pudo reabrir",

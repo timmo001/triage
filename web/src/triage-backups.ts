@@ -431,6 +431,10 @@ export class TriageBackups extends LitElement {
   }
 
   #ask(backup: Chosen) {
+    if (this.#action.busy) {
+      return;
+    }
+
     this.#closing = false;
     this.chosen = backup;
     this.progress = "";

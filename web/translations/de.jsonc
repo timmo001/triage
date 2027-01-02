@@ -58,6 +58,7 @@
   "error.generic": "Etwas ist schiefgelaufen.",
   "error.unreachable": "Der Triage-Server ist nicht erreichbar.",
   "error.server": "Beim Triage-Server ist ein Problem aufgetreten.",
+  "error.uncertain": "Die Änderung wurde möglicherweise übernommen. Prüfe die Seite, bevor du es erneut versuchst.",
   "failed.resolve": "Beheben fehlgeschlagen",
   "failed.mute": "Stummschalten fehlgeschlagen",
   "failed.reopen": "Wiederöffnen fehlgeschlagen",

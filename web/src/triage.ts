@@ -1,4 +1,5 @@
 import { Api, Issue } from "@timmo001/effect-triage";
+import { retrySafe } from "@timmo001/effect-triage-client";
 import { versionMismatchStatus } from "@timmo001/groundwork-pwa/update";
 import {
   Cause,
@@ -13,8 +14,8 @@ import {
   Stream,
 } from "effect";
 import { HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
-import { HttpApiMiddleware } from "effect/http-api";
-import { Atom, AtomHttpApi, Reactivity } from "effect/reactivity";
+import { type HttpApiClient, HttpApiMiddleware } from "effect/http-api";
+import { Atom, AtomHttpApi, AsyncResult, Reactivity } from "effect/reactivity";
 import { registry } from "./AtomController.js";
 import * as env from "./env.js";
 import { t } from "./i18n.js";
@@ -66,7 +67,7 @@ export class TriageApi extends AtomHttpApi.Service<TriageApi>()(
             }
           }),
         ),
-        HttpClient.retryTransient({
+        retrySafe({
           schedule: Schedule.exponential("250 millis"),
           times: 5,
         }),
@@ -204,20 +205,60 @@ export type BulkAction =
   { readonly status: Issue.Status } | { readonly label: Api.Label };
 
 /**
- * Refreshes what shows `keys` once a change has been answered. One the server
- * didn't answer changed nothing that can be read, and refreshing then would
- * replace what's shown with an error.
+ * Refreshes what shows `keys` after a change whose outcome may have landed:
+ * a success, a domain refusal, or an unknown outcome (5xx or dropped answer)
+ * when the server can still answer a quick health check. When the server is
+ * down, leaves what's shown alone instead of replacing it with an error.
  */
+const serverReachable = TriageApi.use((client) =>
+  client.system.health().pipe(
+    Effect.as(true),
+    Effect.catchCause(() => Effect.succeed(false)),
+  ),
+);
+
 const thenRefresh =
   (keys: ReadonlyArray<string>) =>
   <A, E, R>(change: Effect.Effect<A, E, R>) =>
-    Effect.onExit(change, (exit) =>
-      answered(exit) ? Reactivity.invalidate(keys) : Effect.void,
-    );
+    Effect.onExit(change, (exit) => refreshAfter([exit], keys));
 
-/** Whether the server took a change or refused it, rather than not answering. */
+/** Whether the server took a change or refused it with a known answer. */
 const answered = (exit: Exit.Exit<unknown, unknown>) =>
   Exit.isSuccess(exit) || !Cause.hasDies(exit.cause);
+
+/** Whether a failure may have already been applied on the server (5xx or no answer). */
+export const uncertainOutcome = (cause: Cause.Cause<unknown>): boolean => {
+  const error = Option.getOrElse(Cause.findErrorOption(cause), () =>
+    Cause.squash(cause),
+  );
+
+  return (
+    HttpClientError.isHttpClientError(error) &&
+    (error.response === undefined || error.response.status >= 500)
+  );
+};
+
+const refreshAfter = (
+  exits: ReadonlyArray<Exit.Exit<unknown, unknown>>,
+  keys: ReadonlyArray<string>,
+) =>
+  Effect.gen(function* () {
+    const anyAnswered = exits.some(answered);
+
+    const anyUncertain = exits.some(
+      (exit) => Exit.isFailure(exit) && uncertainOutcome(exit.cause),
+    );
+
+    if (!anyAnswered && !anyUncertain) {
+      return;
+    }
+
+    if (anyUncertain && !(yield* serverReachable)) {
+      return;
+    }
+
+    yield* Reactivity.invalidate(keys);
+  });
 
 /**
  * Apply an action to several issues, then refresh everything showing them.
@@ -265,9 +306,7 @@ export const bulkAction = TriageApi.runtime.fn(
           { concurrency: 4 },
         );
 
-        if (exits.some(answered)) {
-          yield* Reactivity.invalidate(issuesKey);
-        }
+        yield* refreshAfter(exits, issuesKey);
 
         return exits;
       }),
@@ -295,11 +334,7 @@ export const removeIssues = TriageApi.runtime
             ),
           { concurrency: 4 },
         ),
-      ).pipe(
-        Effect.tap((exits) =>
-          exits.some(answered) ? Reactivity.invalidate(issuesKey) : Effect.void,
-        ),
-      ),
+      ).pipe(Effect.tap((exits) => refreshAfter(exits, issuesKey))),
   )
   .pipe(Atom.keepAlive);
 
@@ -343,11 +378,35 @@ export const collection = TriageApi.query("hosts", "collection", {
   reactivityKeys: issuesKey,
 });
 
+/**
+ * A query that keeps its previous data when a background refresh fails, so a
+ * refresh after an uncertain mutation never replaces the page with an error.
+ */
+const safeQuery = <A, E>(
+  atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+): Atom.Atom<AsyncResult.AsyncResult<A, E>> =>
+  Atom.make((get) => {
+    const result = get(atom);
+
+    if (
+      AsyncResult.isFailure(result) &&
+      Option.isSome(result.previousSuccess)
+    ) {
+      return AsyncResult.success(result.previousSuccess.value.value, {
+        waiting: result.waiting,
+      });
+    }
+
+    return result;
+  });
+
 export const issue = Atom.family((id: string) =>
-  TriageApi.query("issues", "get", {
-    params: { id },
-    reactivityKeys: issuesKey,
-  }),
+  safeQuery(
+    TriageApi.query("issues", "get", {
+      params: { id },
+      reactivityKeys: issuesKey,
+    }),
+  ),
 );
 
 /** How many events each page of an issue's events fetches. */
@@ -382,11 +441,58 @@ export const issueEvents = Atom.family((id: string) =>
   ),
 );
 
-export const setStatus = TriageApi.mutation("issues", "setStatus");
+const mutation = <I, A, E>(
+  keys: ReadonlyArray<string>,
+  run: (
+    client: HttpApiClient.ForApi<typeof Api.Api>,
+    input: I,
+  ) => Effect.Effect<
+    A,
+    E | HttpClientError.HttpClientError | Schema.SchemaError
+  >,
+) =>
+  TriageApi.runtime.fn((input: I) =>
+    TriageApi.use((client) => run(client, input)).pipe(
+      asDefects,
+      thenRefresh(keys),
+    ),
+  );
 
-export const addNote = TriageApi.mutation("issues", "addNote");
+export const setStatus = mutation(
+  issuesKey,
+  (
+    client,
+    input: {
+      readonly params: { readonly id: string };
+      readonly payload: {
+        readonly status: Issue.Status;
+        readonly note?: string;
+      };
+    },
+  ) => client.issues.setStatus(input),
+);
 
-export const setLabel = TriageApi.mutation("issues", "setLabel");
+export const addNote = mutation(
+  issuesKey,
+  (
+    client,
+    input: {
+      readonly params: { readonly id: string };
+      readonly payload: { readonly text: string };
+    },
+  ) => client.issues.addNote(input),
+);
+
+export const setLabel = mutation(
+  issuesKey,
+  (
+    client,
+    input: {
+      readonly params: { readonly id: string };
+      readonly payload: { readonly label: Api.Label };
+    },
+  ) => client.issues.setLabel(input),
+);
 
 /**
  * The values behind redaction tokens, such as `<ip:71d0a3c2e94b>`, that the
@@ -420,26 +526,65 @@ export const resolveTokens = TriageApi.runtime
   )
   .pipe(Atom.keepAlive);
 
-export const mergeIssues = TriageApi.mutation("issues", "merge");
-
-export const unmergeIssue = TriageApi.mutation("issues", "unmerge");
-
-export const dismissMergeSuggestion = TriageApi.mutation(
-  "issues",
-  "dismissMergeSuggestion",
+export const mergeIssues = mutation(
+  issuesKey,
+  (
+    client,
+    input: { readonly payload: { readonly ids: ReadonlyArray<string> } },
+  ) => client.issues.merge(input),
 );
 
-export const restoreMergeSuggestion = TriageApi.mutation(
-  "issues",
-  "restoreMergeSuggestion",
+export const unmergeIssue = mutation(
+  issuesKey,
+  (
+    client,
+    input: {
+      readonly params: { readonly id: string };
+      readonly payload: { readonly fingerprint: string };
+    },
+  ) => client.issues.unmerge(input),
+);
+
+export const dismissMergeSuggestion = mutation(
+  issuesKey,
+  (
+    client,
+    input: {
+      readonly params: { readonly id: string; readonly otherId: string };
+    },
+  ) => client.issues.dismissMergeSuggestion(input),
+);
+
+export const restoreMergeSuggestion = mutation(
+  issuesKey,
+  (
+    client,
+    input: {
+      readonly params: { readonly id: string; readonly otherId: string };
+    },
+  ) => client.issues.restoreMergeSuggestion(input),
 );
 
 const backupsKey = ["backups"];
 
-/** The backups kept on the server, newest first. */
-export const backups = TriageApi.query("backups", "list", {
+/** Refreshes an issue's paged events only when the server can answer. */
+export const refreshIssueEventsIfReachable = TriageApi.runtime.fn(
+  (id: string) =>
+    Effect.gen(function* () {
+      if (yield* serverReachable) {
+        registry.refresh(issueEvents(id));
+      }
+    }),
+);
+
+const backupsQuery = TriageApi.query("backups", "list", {
   reactivityKeys: backupsKey,
 });
+
+/** The backups kept on the server, newest first. */
+export const backups = safeQuery(backupsQuery);
+
+export const refreshBackups = () => registry.refresh(backupsQuery);
 
 /** Make a backup on the server, then list it. */
 export const createBackup = TriageApi.runtime.fn(() =>

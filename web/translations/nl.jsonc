@@ -61,6 +61,7 @@
   "error.generic": "Er ging iets mis.",
   "error.unreachable": "Kan de triage-server niet bereiken.",
   "error.server": "De triage-server had een probleem.",
+  "error.uncertain": "De wijziging is mogelijk doorgevoerd. Controleer de pagina voordat je het opnieuw probeert.",
   "failed.resolve": "Oplossen mislukt",
   "failed.mute": "Dempen mislukt",
   "failed.reopen": "Heropenen mislukt",

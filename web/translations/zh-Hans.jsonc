@@ -58,6 +58,7 @@
   "error.generic": "出了点问题。",
   "error.unreachable": "无法连接到 triage 服务器。",
   "error.server": "triage 服务器出现问题。",
+  "error.uncertain": "更改可能已经生效。重试前请先查看页面。",
   "failed.resolve": "解决失败",
   "failed.mute": "静音失败",
   "failed.reopen": "重新打开失败",

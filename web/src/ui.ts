@@ -210,12 +210,14 @@ export const failureText = (cause: Cause.Cause<unknown>) => {
   // These have only the client's own words, about requests and status codes
   if (HttpClientError.isHttpClientError(error)) {
     if (error.response === undefined) {
-      return t("error.unreachable");
+      return `${t("error.unreachable")} ${t("error.uncertain")}`;
     }
 
     return error.response.status === versionMismatchStatus
       ? t("update.message")
-      : t("error.server");
+      : error.response.status >= 500
+        ? `${t("error.server")} ${t("error.uncertain")}`
+        : t("error.server");
   }
 
   if (Predicate.isTagged(error, "IssueNotFound")) {

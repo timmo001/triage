@@ -63,6 +63,11 @@ export class ActionController implements ReactiveController {
     }
   }
 
+  /** Whether any action is currently running on this controller. */
+  get busy() {
+    return this.#pending !== undefined;
+  }
+
   isPending(action: string) {
     return this.#pending === action;
   }

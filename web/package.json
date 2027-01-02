@@ -14,6 +14,7 @@
     "@tanstack/lit-table": "9.3.8",
     "@tanstack/lit-virtual": "3.16.7",
     "@timmo001/effect-triage": "workspace:*",
+    "@timmo001/effect-triage-client": "workspace:*",
     "@timmo001/groundwork-pwa": "0.134.1",
     "@timmo001/groundwork-tokens": "0.134.1",
     "@timmo001/groundwork-ui": "0.134.1",

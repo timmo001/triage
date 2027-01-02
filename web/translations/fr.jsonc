@@ -62,6 +62,7 @@
   "error.generic": "Une erreur s’est produite.",
   "error.unreachable": "Impossible de joindre le serveur triage.",
   "error.server": "Le serveur triage a rencontré un problème.",
+  "error.uncertain": "La modification a peut-être été prise en compte. Vérifie la page avant de réessayer.",
   "failed.resolve": "Impossible de résoudre",
   "failed.mute": "Impossible de mettre en sourdine",
   "failed.reopen": "Impossible de rouvrir",

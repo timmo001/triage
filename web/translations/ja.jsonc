@@ -58,6 +58,7 @@
   "error.generic": "問題が発生しました。",
   "error.unreachable": "triage サーバーに接続できませんでした。",
   "error.server": "triage サーバーで問題が発生しました。",
+  "error.uncertain": "変更が反映された可能性があります。やり直す前にページを確認してください。",
   "failed.resolve": "解決済みにできませんでした",
   "failed.mute": "ミュートできませんでした",
   "failed.reopen": "再オープンできませんでした",

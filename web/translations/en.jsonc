@@ -71,6 +71,7 @@
   "error.generic": "Something went wrong.",
   "error.unreachable": "Couldn't reach the triage server.",
   "error.server": "The triage server had a problem.",
+  "error.uncertain": "The change may have gone through. Check the page before trying again.",
   "failed.resolve": "Resolving failed",
   "failed.mute": "Muting failed",
   "failed.reopen": "Reopening failed",

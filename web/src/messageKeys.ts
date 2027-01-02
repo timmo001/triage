@@ -45,6 +45,7 @@ export type Key =
   | "error.generic"
   | "error.unreachable"
   | "error.server"
+  | "error.uncertain"
   | "failed.resolve"
   | "failed.mute"
   | "failed.reopen"
