@@ -31,7 +31,7 @@
     "@effect/sql-sqlite-bun": "4.2.3",
     "@timmo001/effect-triage": "workspace:*",
     "@timmo001/effect-triage-client": "workspace:*",
-    "@timmo001/groundwork-pwa": "0.135.0",
+    "@timmo001/groundwork-pwa": "0.136.0",
     "effect": "4.2.3"
   },
   "devDependencies": {
