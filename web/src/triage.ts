@@ -1,9 +1,11 @@
 import { Api, Issue } from "@timmo001/effect-triage";
 import { versionMismatchStatus } from "@timmo001/groundwork-pwa/update";
 import {
+  Cause,
   Data,
   Effect,
   Equal,
+  Exit,
   Layer,
   Option,
   Schedule,
@@ -15,6 +17,7 @@ import { HttpApiMiddleware } from "effect/http-api";
 import { Atom, AtomHttpApi, Reactivity } from "effect/reactivity";
 import { registry } from "./AtomController.js";
 import * as env from "./env.js";
+import { t } from "./i18n.js";
 import { update } from "./pwa.js";
 
 const storage = Atom.runtime(env.storage);
@@ -200,28 +203,75 @@ export const issueCounts = TriageApi.runtime.factory.withReactivity(issuesKey)(
 export type BulkAction =
   { readonly status: Issue.Status } | { readonly label: Api.Label };
 
-/** Apply an action to several issues, then refresh everything showing them. */
+/**
+ * Refreshes what shows `keys` once a change has been answered. One the server
+ * didn't answer changed nothing that can be read, and refreshing then would
+ * replace what's shown with an error.
+ */
+const thenRefresh =
+  (keys: ReadonlyArray<string>) =>
+  <A, E, R>(change: Effect.Effect<A, E, R>) =>
+    Effect.onExit(change, (exit) =>
+      answered(exit) ? Reactivity.invalidate(keys) : Effect.void,
+    );
+
+/** Whether the server took a change or refused it, rather than not answering. */
+const answered = (exit: Exit.Exit<unknown, unknown>) =>
+  Exit.isSuccess(exit) || !Cause.hasDies(exit.cause);
+
+/**
+ * Apply an action to several issues, then refresh everything showing them.
+ * Each one's outcome comes back in order, so one refused doesn't stop the
+ * rest. Once the server doesn't answer one, those not yet sent aren't tried.
+ */
 export const bulkAction = TriageApi.runtime.fn(
   (input: {
     readonly ids: ReadonlyArray<string>;
     readonly action: BulkAction;
   }) =>
     TriageApi.use((client) =>
-      Effect.forEach(
-        input.ids,
-        (id) =>
-          "status" in input.action
-            ? client.issues.setStatus({
-                params: { id },
-                payload: { status: input.action.status },
-              })
-            : client.issues.setLabel({
-                params: { id },
-                payload: { label: input.action.label },
-              }),
-        { concurrency: 4, discard: true },
-      ),
-    ).pipe(asDefects, Effect.ensuring(Reactivity.invalidate(issuesKey))),
+      Effect.gen(function* () {
+        let unanswered: Exit.Exit<never> | undefined;
+
+        const exits = yield* Effect.forEach(
+          input.ids,
+          (id) =>
+            Effect.suspend(() => {
+              if (unanswered !== undefined) {
+                return Effect.succeed(unanswered);
+              }
+
+              const change =
+                "status" in input.action
+                  ? client.issues.setStatus({
+                      params: { id },
+                      payload: { status: input.action.status },
+                    })
+                  : client.issues.setLabel({
+                      params: { id },
+                      payload: { label: input.action.label },
+                    });
+
+              return change.pipe(
+                asDefects,
+                Effect.tapDefect((defect) =>
+                  Effect.sync(() => {
+                    unanswered = Exit.die(defect);
+                  }),
+                ),
+                Effect.exit,
+              );
+            }),
+          { concurrency: 4 },
+        );
+
+        if (exits.some(answered)) {
+          yield* Reactivity.invalidate(issuesKey);
+        }
+
+        return exits;
+      }),
+    ),
 );
 
 /**
@@ -245,7 +295,11 @@ export const removeIssues = TriageApi.runtime
             ),
           { concurrency: 4 },
         ),
-      ).pipe(Effect.ensuring(Reactivity.invalidate(issuesKey))),
+      ).pipe(
+        Effect.tap((exits) =>
+          exits.some(answered) ? Reactivity.invalidate(issuesKey) : Effect.void,
+        ),
+      ),
   )
   .pipe(Atom.keepAlive);
 
@@ -267,7 +321,7 @@ export const removeEvents = TriageApi.runtime
                 params: { id, host, eventId },
               });
         }),
-      ).pipe(asDefects, Effect.ensuring(Reactivity.invalidate(issuesKey))),
+      ).pipe(asDefects, thenRefresh(issuesKey)),
   )
   .pipe(Atom.keepAlive);
 
@@ -391,7 +445,7 @@ export const backups = TriageApi.query("backups", "list", {
 export const createBackup = TriageApi.runtime.fn(() =>
   TriageApi.use((client) => client.backups.create()).pipe(
     asDefects,
-    Effect.ensuring(Reactivity.invalidate(backupsKey)),
+    thenRefresh(backupsKey),
   ),
 );
 
@@ -399,7 +453,7 @@ export const createBackup = TriageApi.runtime.fn(() =>
 export const removeBackup = TriageApi.runtime.fn((name: string) =>
   TriageApi.use((client) => client.backups.remove({ params: { name } })).pipe(
     asDefects,
-    Effect.ensuring(Reactivity.invalidate(backupsKey)),
+    thenRefresh(backupsKey),
   ),
 );
 
@@ -570,10 +624,15 @@ export const uploadBackup = (
         return;
       }
 
+      // Shows the Reload banner, as other requests from an old page do
+      if (request.status === versionMismatchStatus) {
+        update.mismatched();
+      }
+
       reject(
         new Error(
           Option.match(decodeFailure(request.responseText), {
-            onNone: () => `The server said ${request.status}`,
+            onNone: () => t("error.server"),
             onSome: (failure) => failure.message,
           }),
         ),

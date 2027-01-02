@@ -2,11 +2,11 @@ import { mdiCallMerge, mdiClose, mdiUndo } from "@mdi/js";
 import { Api } from "@timmo001/effect-triage";
 import { measureLayout } from "@timmo001/groundwork-ui/motion.ts";
 import { toast } from "@timmo001/groundwork-ui/gw-toast.ts";
-import { Cause, Exit, Option, Predicate } from "effect";
-import { HttpClientError } from "effect/http";
+import { Exit } from "effect";
 import { css, html, LitElement, nothing, type PropertyValues } from "lit";
 import { customElement, property, query, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
+import { ActionController, failureOf } from "./ActionController.js";
 import { registry } from "./AtomController.js";
 import { t } from "./i18n.js";
 import { changes } from "./read-only.js";
@@ -22,7 +22,6 @@ import {
 } from "./triage.js";
 import {
   ago,
-  failureText,
   formatTime,
   run,
   shown,
@@ -48,21 +47,6 @@ interface Dismissed {
   /** Taken back, and shown until the server suggests it again. */
   readonly restored: boolean;
 }
-
-const errorText = (cause: Cause.Cause<unknown>) =>
-  Option.match(Cause.findErrorOption(cause), {
-    onNone: () => failureText(cause),
-    onSome: (error) => {
-      if (Predicate.isTagged(error, "IssueNotFound")) {
-        return t("error.issueNotFound");
-      }
-
-      // A request that never got an answer has only the client's own words
-      return HttpClientError.isHttpClientError(error)
-        ? t("error.unreachable")
-        : failureText(cause);
-    },
-  });
 
 /**
  * The open issues that may be the same problem as this one, each to merge
@@ -103,8 +87,16 @@ export class TriageMergeSuggestions extends LitElement {
         font-size: var(--triage-font-size-s);
       }
 
-      li.suggestion gw-alert {
+      .failure {
+        margin-block: 0;
+      }
+
+      li.suggestion .failure {
         grid-column: 1 / -1;
+      }
+
+      .dismissed .failure {
+        margin-top: var(--triage-space-2);
       }
 
       /* A phone, upright or on its side */
@@ -123,12 +115,7 @@ export class TriageMergeSuggestions extends LitElement {
 
   @property({ attribute: false }) accessor values: TokenValues = new Map();
 
-  /** The button pressed, until its request settles. */
-  @state() accessor pending:
-    { readonly id: string; readonly action: string } | undefined;
-
-  @state() accessor failure:
-    { readonly id: string; readonly text: string } | undefined;
+  readonly #action = new ActionController(this);
 
   @state() accessor dismissed: ReadonlyArray<Dismissed> = [];
 
@@ -154,8 +141,7 @@ export class TriageMergeSuggestions extends LitElement {
           });
 
     if (changed.has("issueId")) {
-      this.pending = undefined;
-      this.failure = undefined;
+      this.#action.reset();
       this.dismissed = [];
       this.#pressed = undefined;
     } else if (changed.has("suggestions")) {
@@ -255,8 +241,8 @@ export class TriageMergeSuggestions extends LitElement {
           variant="brand"
           appearance="filled"
           icon=${mdiCallMerge}
-          ?loading=${this.#isPending(other, "merge")}
-          ${changes(this.#isOff(other, "merge"))}
+          ?loading=${this.#action.isPending(`merge:${other.id}`)}
+          ${changes(this.#action.isOff(`merge:${other.id}`))}
           @click=${(event: Event) => {
             this.#press(event, "h2");
             void this.#mergeWith(other);
@@ -268,8 +254,8 @@ export class TriageMergeSuggestions extends LitElement {
           variant="neutral"
           appearance="outlined"
           icon=${mdiClose}
-          ?loading=${this.#isPending(other, "dismiss")}
-          ${changes(this.#isOff(other, "dismiss"))}
+          ?loading=${this.#action.isPending(`dismiss:${other.id}`)}
+          ${changes(this.#action.isOff(`dismiss:${other.id}`))}
           @click=${(event: Event) => {
             this.#press(event, `[data-id="${other.id}"] gw-alert gw-button`);
             void this.#dismissOne(other, at);
@@ -277,7 +263,7 @@ export class TriageMergeSuggestions extends LitElement {
           >${t("mergeSuggestions.dismiss")}</gw-button
         >
       </gw-row>
-      ${this.#renderFailure(other)}
+      ${this.#action.render(other.id)}
     `;
   }
 
@@ -293,8 +279,8 @@ export class TriageMergeSuggestions extends LitElement {
           variant="neutral"
           appearance="plain"
           icon=${mdiUndo}
-          ?loading=${this.#isPending(other, "restore")}
-          ${changes(this.#isOff(other, "restore"))}
+          ?loading=${this.#action.isPending(`restore:${other.id}`)}
+          ${changes(this.#action.isOff(`restore:${other.id}`))}
           @click=${(event: Event) => {
             // Dismiss is the row's last button
             this.#press(
@@ -306,96 +292,64 @@ export class TriageMergeSuggestions extends LitElement {
           >${t("mergeSuggestions.undo")}</gw-button
         >
       </gw-alert>
-      ${this.#renderFailure(other)}
+      ${this.#action.render(other.id)}
     `;
   }
 
-  #renderFailure(other: Api.MergeSuggestion) {
-    return this.failure?.id === other.id
-      ? html`<gw-alert tone="danger" urgent>${this.failure.text}</gw-alert>`
-      : nothing;
-  }
-
-  #isPending({ id }: Api.MergeSuggestion, action: string) {
-    return this.pending?.id === id && this.pending.action === action;
-  }
-
-  /** One request at a time, as each mutation only follows its latest. */
-  #isOff(other: Api.MergeSuggestion, action: string) {
-    return this.pending !== undefined && !this.#isPending(other, action);
-  }
-
-  /**
-   * Waits for a press's request, showing its error. Answers its result, unless
-   * it failed or the page has moved to another issue.
-   */
-  async #settle<A>(
-    { id }: Api.MergeSuggestion,
-    action: string,
-    start: () => Promise<Exit.Exit<A, unknown>>,
-  ) {
-    if (this.pending !== undefined) {
-      return;
-    }
-
-    const issueId = this.issueId;
-
-    this.pending = { id, action };
-    this.failure = undefined;
-
-    const exit = await start();
-
-    if (!this.isConnected || this.issueId !== issueId) {
-      return;
-    }
-
-    this.pending = undefined;
-
-    if (Exit.isFailure(exit)) {
-      this.failure = { id, text: errorText(exit.cause) };
-
-      return;
-    }
-
-    return exit;
-  }
-
   async #mergeWith(other: Api.MergeSuggestion) {
-    const exit = await this.#settle(other, "merge", () => {
-      registry.set(mergeIssues, {
-        payload: { ids: [this.issueId, other.id] },
-        reactivityKeys: ["issues"],
-      });
+    const page = this.issueId;
+    let kept = page;
 
-      return run(mergeIssues);
-    });
+    const merged = await this.#action.run(
+      other.id,
+      `merge:${other.id}`,
+      async () => {
+        registry.set(mergeIssues, {
+          payload: { ids: [page, other.id] },
+          reactivityKeys: ["issues"],
+        });
 
-    if (exit === undefined) {
+        const exit = await run(mergeIssues);
+
+        if (Exit.isSuccess(exit)) {
+          kept = exit.value.id;
+        }
+
+        return failureOf(t("failed.merge"), exit);
+      },
+    );
+
+    if (!merged) {
       return;
     }
-
-    const kept = exit.value.id;
 
     // The events of the other issue moved to the one kept
     registry.refresh(issueEvents(kept));
     toast(t("mergeSuggestions.mergedNotice"), { key: "merge" });
 
-    if (kept !== this.issueId) {
+    if (kept !== page) {
       navigate(issueHref(kept), { replace: true });
     }
   }
 
   async #dismissOne(other: Api.MergeSuggestion, at: number) {
-    const exit = await this.#settle(other, "dismiss", () => {
-      registry.set(dismissMergeSuggestion, {
-        params: { id: this.issueId, otherId: other.id },
-        reactivityKeys: ["issues"],
-      });
+    const dismissed = await this.#action.run(
+      other.id,
+      `dismiss:${other.id}`,
+      async () => {
+        registry.set(dismissMergeSuggestion, {
+          params: { id: this.issueId, otherId: other.id },
+          reactivityKeys: ["issues"],
+        });
 
-      return run(dismissMergeSuggestion);
-    });
+        return failureOf(
+          t("failed.dismiss"),
+          await run(dismissMergeSuggestion),
+        );
+      },
+    );
 
-    if (exit !== undefined) {
+    if (dismissed) {
       this.dismissed = [
         ...this.dismissed.filter((entry) => entry.other.id !== other.id),
         { at, other, restored: false },
@@ -404,16 +358,20 @@ export class TriageMergeSuggestions extends LitElement {
   }
 
   async #takeBack(other: Api.MergeSuggestion) {
-    const exit = await this.#settle(other, "restore", () => {
-      registry.set(restoreMergeSuggestion, {
-        params: { id: this.issueId, otherId: other.id },
-        reactivityKeys: ["issues"],
-      });
+    const restored = await this.#action.run(
+      other.id,
+      `restore:${other.id}`,
+      async () => {
+        registry.set(restoreMergeSuggestion, {
+          params: { id: this.issueId, otherId: other.id },
+          reactivityKeys: ["issues"],
+        });
 
-      return run(restoreMergeSuggestion);
-    });
+        return failureOf(t("failed.undo"), await run(restoreMergeSuggestion));
+      },
+    );
 
-    if (exit !== undefined) {
+    if (restored) {
       this.dismissed = this.dismissed.map((entry) =>
         entry.other.id === other.id ? { ...entry, restored: true } : entry,
       );

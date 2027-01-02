@@ -9,7 +9,9 @@ import {
   mdiSleep,
   mdiStarFourPointsOutline,
 } from "@mdi/js";
-import { Cause, Effect, Option, Predicate } from "effect";
+import { versionMismatchStatus } from "@timmo001/groundwork-pwa/update";
+import { Cause, Effect, Option, Predicate, Schema } from "effect";
+import { HttpClientError } from "effect/http";
 import { type Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import { html, svg } from "lit";
 import { registry } from "./AtomController.js";
@@ -200,15 +202,37 @@ export const renderError = (error: { readonly _tag: string }) => {
 };
 
 /** What went wrong, from the server's own message where it gave one. */
-export const failureText = (cause: Cause.Cause<unknown>) =>
-  Option.match(Cause.findErrorOption(cause), {
-    onNone: () => t("error.unreachable"),
-    onSome: (error) =>
-      Predicate.hasProperty(error, "message") &&
-      Predicate.isString(error.message)
-        ? error.message
-        : t("error.generic"),
-  });
+export const failureText = (cause: Cause.Cause<unknown>) => {
+  const error = Option.getOrElse(Cause.findErrorOption(cause), () =>
+    Cause.squash(cause),
+  );
+
+  // These have only the client's own words, about requests and status codes
+  if (HttpClientError.isHttpClientError(error)) {
+    if (error.response === undefined) {
+      return t("error.unreachable");
+    }
+
+    return error.response.status === versionMismatchStatus
+      ? t("update.message")
+      : t("error.server");
+  }
+
+  if (Predicate.isTagged(error, "IssueNotFound")) {
+    return t("error.issueNotFound");
+  }
+
+  if (Predicate.isTagged(error, "Unauthorized")) {
+    return t("error.tokenRefused");
+  }
+
+  return Predicate.hasProperty(error, "_tag") &&
+    !Schema.isSchemaError(error) &&
+    Predicate.hasProperty(error, "message") &&
+    Predicate.isString(error.message)
+    ? error.message
+    : t("error.generic");
+};
 
 /** Runs a mutation atom, and waits for its result. */
 export const run = <A, E>(

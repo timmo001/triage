@@ -17,8 +17,14 @@ import { Exit } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, query, state } from "lit/decorators.js";
+import {
+  ActionController,
+  type Failure,
+  failureOf,
+} from "./ActionController.js";
 import { AtomController, registry } from "./AtomController.js";
 import { t } from "./i18n.js";
+import { update } from "./pwa.js";
 import { changes } from "./read-only.js";
 import { shared } from "./styles.js";
 import {
@@ -32,7 +38,6 @@ import {
   uploadBackup,
 } from "./triage.js";
 import {
-  failureText,
   formatTime,
   icon,
   renderDefect,
@@ -47,6 +52,9 @@ import type { GwDialog } from "@timmo001/groundwork-ui/gw-dialog.ts";
 
 /** A backup to restore: one kept on the server, by name, or a file from here. */
 type Chosen = { readonly name: string } | { readonly file: File };
+
+/** Matches a phone with large text, where a button's words may need two lines. */
+const largeTextQuery = window.matchMedia("(max-width: 19.99rem)");
 
 /** A size in words, such as `12 KB` or `3.4 MB`. */
 const sizeText = (bytes: number) =>
@@ -125,21 +133,51 @@ export class TriageBackups extends LitElement {
           display: none;
         }
       }
+
+      /* A phone with large text: each backup's buttons go under when it was
+         made and its size, as the columns no longer fit side by side */
+      @media (max-width: 19.99rem) {
+        table,
+        tbody {
+          display: block;
+        }
+
+        thead {
+          display: none;
+        }
+
+        tbody tr {
+          display: flex;
+          flex-wrap: wrap;
+          gap: var(--triage-space-1) var(--triage-space-3);
+          padding: var(--triage-space-2) var(--triage-space-3);
+          border-bottom: var(--triage-border-width) solid var(--triage-border);
+        }
+
+        td {
+          padding: 0;
+          border: 0;
+        }
+
+        td.row-actions,
+        td.row-failure {
+          flex: 1 0 100%;
+          width: auto;
+        }
+
+        td.row-failure {
+          margin-inline: calc(-1 * var(--triage-space-2));
+        }
+      }
     `,
   ];
 
   readonly #backups = new AtomController(this, () => backups);
 
-  readonly #create = new AtomController(this, () => createBackup);
+  readonly #action = new ActionController(this);
 
-  readonly #remove = new AtomController(this, () => removeBackup);
-
-  readonly #link = new AtomController(this, () => backupLink);
-
-  /** What the last action said, and how it went. */
-  @state() accessor notice:
-    { readonly text: string; readonly tone: "danger" | "success" } | undefined =
-    undefined;
+  /** What the last backup made is called. */
+  @state() accessor notice = "";
 
   /** The backup the restore dialog asks about. */
   @state() accessor chosen: Chosen | undefined = undefined;
@@ -147,11 +185,24 @@ export class TriageBackups extends LitElement {
   /** How a restore is getting on, once it's started. */
   @state() accessor progress = "";
 
-  @state() accessor restoring = false;
+  /** Whether a restore that's stopping closes the dialog itself. */
+  #closing = false;
 
   @query("gw-dialog") accessor dialog: GwDialog | null = null;
 
   @query("input[type=file]") accessor fileInput: HTMLInputElement | null = null;
+
+  readonly #onLargeText = () => this.requestUpdate();
+
+  override connectedCallback() {
+    super.connectedCallback();
+    largeTextQuery.addEventListener("change", this.#onLargeText);
+  }
+
+  override disconnectedCallback() {
+    super.disconnectedCallback();
+    largeTextQuery.removeEventListener("change", this.#onLargeText);
+  }
 
   override render() {
     return html`
@@ -161,10 +212,10 @@ export class TriageBackups extends LitElement {
       <h1>${t("backups.title")}</h1>
       <p class="muted-text">${t("backups.intro")}</p>
       ${
-        this.notice === undefined
+        this.notice === ""
           ? nothing
-          : html`<gw-alert class="message" tone=${this.notice.tone}
-              >${this.notice.text}</gw-alert
+          : html`<gw-alert class="message" tone="success"
+              >${this.notice}</gw-alert
             >`
       }
       ${AsyncResult.matchWithError(this.#backups.value, {
@@ -190,11 +241,12 @@ export class TriageBackups extends LitElement {
       >
         <p>${t("backups.restoreWarning")}</p>
         ${this.progress === "" ? nothing : html`<p>${this.progress}</p>`}
+        ${this.#action.render("restore")}
         <gw-button
           slot="actions"
           appearance="plain"
           variant="neutral"
-          ?disabled=${this.restoring}
+          ?disabled=${this.#action.isPending("restore")}
           @click=${() => this.dialog?.close()}
           >${t("backups.cancel")}</gw-button
         >
@@ -203,7 +255,7 @@ export class TriageBackups extends LitElement {
           appearance="filled"
           variant="danger"
           icon=${mdiRestore}
-          ?loading=${this.restoring}
+          ?loading=${this.#action.isPending("restore")}
           @click=${this.#startRestore}
           >${t("backups.restore")}</gw-button
         >
@@ -218,13 +270,15 @@ export class TriageBackups extends LitElement {
         <p class="muted-text">${t("backups.makeHint")}</p>
         <div class="actions">
           <gw-button
+            ?wrap=${largeTextQuery.matches}
             icon=${mdiArchiveArrowDownOutline}
-            ?loading=${this.#create.value.waiting}
-            ${changes()}
+            ?loading=${this.#action.isPending("make")}
+            ${changes(this.#action.isOff("make"))}
             @click=${this.#make}
             >${t("backups.makeButton")}</gw-button
           >
         </div>
+        ${this.#action.render("make")}
       </section>
       <section>
         <h2>${t("backups.kept")}</h2>
@@ -232,56 +286,61 @@ export class TriageBackups extends LitElement {
         ${
           kept.length === 0
             ? renderEmpty(mdiArchiveArrowDownOutline, t("backups.none"))
-            : html`<table>
-                <thead>
-                  <tr>
+            : html`<table role="table">
+                <thead role="rowgroup">
+                  <tr role="row">
                     <th>${t("backups.made")}</th>
                     <th class="name">${t("backups.name")}</th>
                     <th>${t("backups.size")}</th>
                     <th><span hidden>${t("backups.actions")}</span></th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup">
                   ${kept.map(
                     (backup) =>
-                      html`<tr>
-                        <td>${formatTime(backup.at)}</td>
-                        <td class="name">${backup.name}</td>
-                        <td class="size">${sizeText(backup.bytes)}</td>
-                        <td class="row-actions">
-                          <gw-button
-                            size="small"
-                            appearance="plain"
-                            icon=${mdiDownload}
-                            labels="hide"
-                            ${changes(this.#link.value.waiting)}
-                            label=${t("backups.downloadNamed", { name: backup.name })}
-                            @click=${() => void this.#download(backup.name)}
-                            >${t("backups.download")}</gw-button
-                          >
-                          <gw-button
-                            size="small"
-                            appearance="plain"
-                            icon=${mdiRestore}
-                            labels="hide"
-                            label=${t("backups.restoreNamed", { name: backup.name })}
-                            ${changes()}
-                            @click=${() => this.#ask({ name: backup.name })}
-                            >${t("backups.restore")}</gw-button
-                          >
-                          <gw-button
-                            size="small"
-                            appearance="plain"
-                            variant="danger"
-                            icon=${mdiDeleteOutline}
-                            labels="hide"
-                            ${changes(this.#remove.value.waiting)}
-                            label=${t("backups.deleteNamed", { name: backup.name })}
-                            @click=${() => void this.#delete(backup.name)}
-                            >${t("backups.delete")}</gw-button
-                          >
-                        </td>
-                      </tr>`,
+                      html`<tr role="row">
+                          <td role="cell">${formatTime(backup.at)}</td>
+                          <td class="name" role="cell">${backup.name}</td>
+                          <td class="size" role="cell">
+                            ${sizeText(backup.bytes)}
+                          </td>
+                          <td class="row-actions" role="cell">
+                            <gw-button
+                              size="small"
+                              appearance="plain"
+                              icon=${mdiDownload}
+                              labels="hide"
+                              ?loading=${this.#action.isPending(`download:${backup.name}`)}
+                              ${changes(this.#action.isOff(`download:${backup.name}`))}
+                              label=${t("backups.downloadNamed", { name: backup.name })}
+                              @click=${() => void this.#download(backup.name)}
+                              >${t("backups.download")}</gw-button
+                            >
+                            <gw-button
+                              size="small"
+                              appearance="plain"
+                              icon=${mdiRestore}
+                              labels="hide"
+                              label=${t("backups.restoreNamed", { name: backup.name })}
+                              ${changes(this.#action.isOff("restore"))}
+                              @click=${() => this.#ask({ name: backup.name })}
+                              >${t("backups.restore")}</gw-button
+                            >
+                            <gw-button
+                              size="small"
+                              appearance="plain"
+                              variant="danger"
+                              icon=${mdiDeleteOutline}
+                              labels="hide"
+                              ?loading=${this.#action.isPending(`delete:${backup.name}`)}
+                              ${changes(this.#action.isOff(`delete:${backup.name}`))}
+                              label=${t("backups.deleteNamed", { name: backup.name })}
+                              @click=${() => void this.#delete(backup.name)}
+                              >${t("backups.delete")}</gw-button
+                            >
+                          </td>
+                        </tr>
+                        ${this.#renderRowFailure(backup.name)}`,
                   )}
                 </tbody>
               </table>`
@@ -292,8 +351,9 @@ export class TriageBackups extends LitElement {
         <p class="muted-text">${t("backups.fromFileHint")}</p>
         <div class="actions">
           <gw-button
+            ?wrap=${largeTextQuery.matches}
             icon=${mdiUpload}
-            ${changes()}
+            ${changes(this.#action.isOff("restore"))}
             @click=${() => this.fileInput?.click()}
             >${t("backups.fromFileButton")}</gw-button
           >
@@ -304,61 +364,77 @@ export class TriageBackups extends LitElement {
             @change=${this.#onFile}
           />
         </div>
+        ${this.#action.render("file")}
       </section>
     `;
   }
 
-  readonly #make = async () => {
-    this.notice = undefined;
-    registry.set(createBackup, undefined);
+  /** A failed action on a kept backup, in a row of its own under the backup's. */
+  #renderRowFailure(name: string) {
+    const failure = this.#action.render(`kept:${name}`);
 
-    const exit = await run(createBackup);
+    return failure === nothing
+      ? nothing
+      : html`<tr role="row">
+          <td class="row-failure" role="cell" colspan="4">${failure}</td>
+        </tr>`;
+  }
 
-    this.notice = Exit.isSuccess(exit)
-      ? {
-          text: t("backups.madeNotice", {
-            name: exit.value.name,
-            size: sizeText(exit.value.bytes),
-          }),
-          tone: "success",
-        }
-      : { text: failureText(exit.cause), tone: "danger" };
+  readonly #make = () => {
+    this.notice = "";
+
+    return this.#action.run("make", "make", async () => {
+      registry.set(createBackup, undefined);
+
+      const exit = await run(createBackup);
+
+      if (Exit.isSuccess(exit)) {
+        this.notice = t("backups.madeNotice", {
+          name: exit.value.name,
+          size: sizeText(exit.value.bytes),
+        });
+      }
+
+      return failureOf(t("failed.backupMake"), exit);
+    });
   };
 
   /** Saves a kept backup through a one-time link, without leaving the page. */
-  async #download(name: string) {
-    this.notice = undefined;
-    registry.set(backupLink, name);
+  #download(name: string) {
+    this.notice = "";
 
-    const exit = await run(backupLink);
+    return this.#action.run(`kept:${name}`, `download:${name}`, async () => {
+      registry.set(backupLink, name);
 
-    if (Exit.isFailure(exit)) {
-      this.notice = { text: failureText(exit.cause), tone: "danger" };
+      const exit = await run(backupLink);
 
-      return;
-    }
+      if (Exit.isSuccess(exit)) {
+        const link = document.createElement("a");
 
-    const link = document.createElement("a");
+        link.href = new URL(exit.value.path, document.baseURI).href;
+        link.download = name;
+        link.click();
+      }
 
-    link.href = new URL(exit.value.path, document.baseURI).href;
-    link.download = name;
-    link.click();
+      return failureOf(t("failed.backupDownload"), exit);
+    });
   }
 
-  async #delete(name: string) {
-    this.notice = undefined;
-    registry.set(removeBackup, name);
+  #delete(name: string) {
+    this.notice = "";
 
-    const exit = await run(removeBackup);
+    return this.#action.run(`kept:${name}`, `delete:${name}`, async () => {
+      registry.set(removeBackup, name);
 
-    if (Exit.isFailure(exit)) {
-      this.notice = { text: failureText(exit.cause), tone: "danger" };
-    }
+      return failureOf(t("failed.backupDelete"), await run(removeBackup));
+    });
   }
 
   #ask(backup: Chosen) {
+    this.#closing = false;
     this.chosen = backup;
     this.progress = "";
+    this.#action.clear();
     this.dialog?.show();
   }
 
@@ -378,26 +454,24 @@ export class TriageBackups extends LitElement {
     }
   };
 
-  readonly #startRestore = async () => {
+  readonly #startRestore = () => {
     const backup = this.chosen;
 
-    if (backup === undefined || this.restoring) {
-      return;
-    }
+    return backup === undefined
+      ? undefined
+      : this.#action.run("restore", "restore", () => this.#restore(backup));
+  };
 
-    this.restoring = true;
+  async #restore(backup: Chosen): Promise<Failure | undefined> {
+    const what = t("failed.backupRestore");
+
     this.progress = t("backups.checking");
 
-    const started =
+    const failure =
       "name" in backup
-        ? (registry.set(restoreBackup, backup.name), run(restoreBackup)).then(
-            (exit) => {
-              if (Exit.isFailure(exit)) {
-                throw new Error(failureText(exit.cause));
-              }
-            },
-          )
-        : uploadBackup(backup.file, (sent) => {
+        ? await (registry.set(restoreBackup, backup.name),
+          run(restoreBackup)).then((exit) => failureOf(what, exit))
+        : await uploadBackup(backup.file, (sent) => {
             this.progress =
               sent < backup.file.size
                 ? t("backups.sending", {
@@ -405,24 +479,38 @@ export class TriageBackups extends LitElement {
                     size: sizeText(backup.file.size),
                   })
                 : t("backups.checking");
-          });
+          }).then(
+            () => undefined,
+            ({ message }: Error) => ({ what, why: message }),
+          );
 
-    try {
-      await started;
-    } catch (error) {
-      this.progress = error instanceof Error ? error.message : String(error);
-      this.restoring = false;
+    if (failure === undefined) {
+      this.progress = t("backups.restarting");
+      await reloadWhenBack();
 
-      return;
+      return undefined;
     }
 
-    this.progress = t("backups.restarting");
-    await reloadWhenBack();
-  };
+    this.progress = "";
+
+    // Trying again can't help a page on an old version, so the dialog makes
+    // way for the banner it covers
+    if (update.stale()) {
+      this.#closing = true;
+      this.dialog?.close();
+
+      return {
+        ...failure,
+        at: "name" in backup ? `kept:${backup.name}` : "file",
+      };
+    }
+
+    return failure;
+  }
 
   /** While a restore runs, the dialog stays open. */
   readonly #onDialogClose = () => {
-    if (this.restoring) {
+    if (this.#action.isPending("restore") && !this.#closing) {
       this.dialog?.show();
     }
   };

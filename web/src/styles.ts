@@ -24,6 +24,22 @@ export const shared = [
       line-height: var(--triage-line-height-condensed);
     }
 
+    /* A small phone with large text, where a page's name fills the row */
+    @media (max-width: 14.99rem) {
+      h1 {
+        font-size: var(--triage-font-size-2xl);
+      }
+
+      h2 {
+        font-size: var(--triage-font-size-xl);
+      }
+    }
+
+    h1,
+    h2 {
+      overflow-wrap: break-word;
+    }
+
     pre,
     code {
       font-family: var(--triage-font-family-code);
@@ -120,6 +136,18 @@ export const shared = [
     /* An error or notice in the flow of a page, a gw-alert */
     .message {
       margin: var(--triage-space-4) 0;
+    }
+
+    /* A failed action's gw-alert, under the controls it was pressed in */
+    .failure {
+      margin-block: var(--triage-space-2);
+      overflow-wrap: anywhere;
+    }
+
+    @media (max-width: 14.99rem) {
+      .failure::part(icon) {
+        display: none;
+      }
     }
 
     /* A redacted value shown from this machine, with its token in the tooltip. */

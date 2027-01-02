@@ -37,8 +37,8 @@ import {
 } from "@mdi/js";
 import { WindowVirtualizerController } from "@tanstack/lit-virtual";
 import DOMPurify from "dompurify";
-import { Effect, Exit, Option, Predicate } from "effect";
-import { type Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
+import { Exit, Option, Predicate } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import {
   css,
   html,
@@ -53,6 +53,7 @@ import { repeat } from "lit/directives/repeat.js";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
 import { marked } from "marked";
 import { toast } from "@timmo001/groundwork-ui/gw-toast.ts";
+import { ActionController, failureOf } from "./ActionController.js";
 import { AtomController, registry } from "./AtomController.js";
 import { parts, t } from "./i18n.js";
 import { shared } from "./styles.js";
@@ -104,20 +105,28 @@ const resolve = [
   t("action.resolve"),
   "resolved",
   mdiCheckCircleOutline,
+  t("failed.resolve"),
 ] as const;
 
-const mute = [t("action.mute"), "muted", mdiBellOffOutline] as const;
+const mute = [
+  t("action.mute"),
+  "muted",
+  mdiBellOffOutline,
+  t("failed.mute"),
+] as const;
 
 const actions: Record<
   Issue.State,
-  ReadonlyArray<readonly [label: string, status: Issue.Status, icon: string]>
+  ReadonlyArray<
+    readonly [label: string, status: Issue.Status, icon: string, failed: string]
+  >
 > = {
   new: [resolve, mute],
   ongoing: [resolve, mute],
   quiet: [resolve, mute],
   regressed: [resolve, mute],
-  resolved: [[t("action.reopen"), "open", mdiRestore]],
-  muted: [[t("action.unmute"), "open", mdiBellOutline]],
+  resolved: [[t("action.reopen"), "open", mdiRestore, t("failed.reopen")]],
+  muted: [[t("action.unmute"), "open", mdiBellOutline, t("failed.unmute")]],
 };
 
 const labels: ReadonlyArray<
@@ -267,6 +276,19 @@ export class TriageIssue extends LitElement {
 
       .status {
         margin-bottom: var(--triage-space-3);
+      }
+
+      .status + .failure {
+        margin-block: 0 var(--triage-space-3);
+      }
+
+      /* Under the labels, in the gap they leave before the next section */
+      .actions + .failure {
+        margin-block: calc(-1 * var(--triage-space-6)) var(--triage-space-8);
+      }
+
+      .fingerprints .failure {
+        flex-basis: 100%;
       }
 
       /* Delete wraps onto its own line, where the divider would dangle */
@@ -635,13 +657,7 @@ export class TriageIssue extends LitElement {
 
   readonly #detail = new AtomController(this, () => issue(this.issueId));
 
-  readonly #setStatus = new AtomController(this, () => setStatus);
-
-  readonly #addNote = new AtomController(this, () => addNote);
-
-  readonly #setLabel = new AtomController(this, () => setLabel);
-
-  readonly #unmerge = new AtomController(this, () => unmergeIssue);
+  readonly #action = new ActionController(this);
 
   @query("triage-delete") accessor confirm: TriageDelete | null = null;
 
@@ -707,14 +723,16 @@ export class TriageIssue extends LitElement {
           ></textarea>
           <gw-row class="status">
             ${actions[value.issue.state].map(
-              ([label, status, path]) => html`
+              ([label, status, path, failed]) => html`
                 <gw-button
                   size="small"
                   variant="neutral"
                   appearance="outlined"
                   icon=${path}
-                  ${changes(this.#setStatus.value.waiting)}
-                  @click=${() => this.#changeStatus(value.issue.id, status)}
+                  ?loading=${this.#action.isPending(status)}
+                  ${changes(this.#action.isOff(status))}
+                  @click=${() =>
+                    void this.#changeStatus(value.issue.id, status, failed)}
                   >${label}</gw-button
                 >
               `,
@@ -724,8 +742,9 @@ export class TriageIssue extends LitElement {
               variant="neutral"
               appearance="outlined"
               icon=${mdiNoteTextOutline}
-              ${changes(this.note.trim() === "" || this.#addNote.value.waiting)}
-              @click=${() => this.#saveNote(value.issue.id)}
+              ?loading=${this.#action.isPending("note")}
+              ${changes(this.note.trim() === "" || this.#action.isOff("note"))}
+              @click=${() => void this.#saveNote(value.issue.id)}
               >${t("notes.add")}</gw-button
             >
             <gw-divider orientation="vertical"></gw-divider>
@@ -740,6 +759,7 @@ export class TriageIssue extends LitElement {
               >${t("delete.issue")}</gw-button
             >
           </gw-row>
+          ${this.#action.render("status")}
           <div
             class="agent"
             role="button"
@@ -761,6 +781,7 @@ export class TriageIssue extends LitElement {
             </span>
             <pre><code>${agentMessage(value.issue)}</code></pre>
           </div>
+          ${this.#action.render("copy")}
           ${
             value.fingerprints.length > 1 ||
             value.fingerprints.some(({ rule }) => rule !== undefined)
@@ -782,14 +803,16 @@ export class TriageIssue extends LitElement {
               ([text, label, path]) => html`
                 <button
                   aria-pressed=${value.label === label}
-                  ${changes(this.#setLabel.value.waiting)}
-                  @click=${() => this.#changeLabel(value.issue.id, label)}
+                  aria-busy=${this.#action.isPending(label)}
+                  ${changes(this.#action.isOff(label))}
+                  @click=${() => void this.#changeLabel(value.issue.id, label)}
                 >
                   ${icon(path)} ${text}
                 </button>
               `,
             )}
           </div>
+          ${this.#action.render("label")}
           <h2>${t("issue.suggestions")}</h2>
           ${renderSuggestions(value.suggestions)}
           ${
@@ -814,6 +837,7 @@ export class TriageIssue extends LitElement {
     // A confirmation asked on one issue doesn't follow to the next
     if (changedProperties.has("issueId")) {
       this.confirm?.close();
+      this.#action.reset();
     }
   }
 
@@ -947,11 +971,14 @@ export class TriageIssue extends LitElement {
                   : html`<span class="muted-text">${rules[rule]}</span>`
               }
               <button
-                ${changes(this.#unmerge.value.waiting)}
-                @click=${() => this.#splitOut(review.issue.id, fingerprint)}
+                aria-busy=${this.#action.isPending(fingerprint)}
+                ${changes(this.#action.isOff(fingerprint))}
+                @click=${() =>
+                  void this.#splitOut(review.issue.id, fingerprint)}
               >
                 ${icon(mdiCallSplit)} ${t("fingerprints.unmerge")}
               </button>
+              ${this.#action.render(fingerprint)}
             </li>
           `,
         )}
@@ -1180,9 +1207,17 @@ export class TriageIssue extends LitElement {
       : document.execCommand("copy");
 
     if (!copied) {
+      void this.#action.run("copy", "copy", () =>
+        Promise.resolve({
+          what: t("failed.copy"),
+          why: t("failed.copyHint"),
+        }),
+      );
+
       return;
     }
 
+    this.#action.clear("copy");
     this.copied = true;
     clearTimeout(this.#copyTimer);
     this.#copyTimer = setTimeout(() => {
@@ -1190,73 +1225,80 @@ export class TriageIssue extends LitElement {
     }, 2000);
   }
 
-  #changeStatus(id: string, status: Issue.Status) {
-    const note = this.note.trim();
+  #changeStatus(id: string, status: Issue.Status, failed: string) {
+    return this.#action.run("status", status, async () => {
+      const note = this.note.trim();
 
-    registry.set(setStatus, {
-      params: { id },
-      payload: { status, ...(note !== "" && { note }) },
-      reactivityKeys: ["issues"],
+      registry.set(setStatus, {
+        params: { id },
+        payload: { status, ...(note !== "" && { note }) },
+        reactivityKeys: ["issues"],
+      });
+
+      const exit = await run(setStatus);
+
+      this.#clearNoteAfter(exit, note);
+
+      return failureOf(failed, exit);
     });
-
-    if (note !== "") {
-      void this.#clearNoteAfter(setStatus, note);
-    }
   }
 
   #saveNote(id: string) {
-    const text = this.note.trim();
+    return this.#action.run("status", "note", async () => {
+      const text = this.note.trim();
 
-    registry.set(addNote, {
-      params: { id },
-      payload: { text },
-      reactivityKeys: ["issues"],
+      registry.set(addNote, {
+        params: { id },
+        payload: { text },
+        reactivityKeys: ["issues"],
+      });
+
+      const exit = await run(addNote);
+
+      this.#clearNoteAfter(exit, text);
+
+      return failureOf(t("failed.note"), exit);
     });
-
-    void this.#clearNoteAfter(addNote, text);
   }
 
   /**
    * Clears the note once it's saved, unless it's been changed since. A note
    * that fails to save stays, to try again.
    */
-  async #clearNoteAfter(
-    mutation: Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>,
-    sent: string,
-  ) {
-    const exit = await Effect.runPromiseExit(
-      AtomRegistry.getResult(registry, mutation, { suspendOnWaiting: true }),
-    );
-
+  #clearNoteAfter(exit: Exit.Exit<unknown, unknown>, sent: string) {
     if (Exit.isSuccess(exit) && this.note.trim() === sent) {
       this.note = "";
     }
   }
 
   /** Unmerges a fingerprint, then reloads the events, which moved out with it. */
-  async #splitOut(id: string, fingerprint: string) {
-    registry.set(unmergeIssue, {
-      params: { id },
-      payload: { fingerprint },
-      reactivityKeys: ["issues"],
+  #splitOut(id: string, fingerprint: string) {
+    return this.#action.run(fingerprint, fingerprint, async () => {
+      registry.set(unmergeIssue, {
+        params: { id },
+        payload: { fingerprint },
+        reactivityKeys: ["issues"],
+      });
+
+      const exit = await run(unmergeIssue);
+
+      if (Exit.isSuccess(exit)) {
+        registry.refresh(issueEvents(this.issueId));
+      }
+
+      return failureOf(t("failed.unmerge"), exit);
     });
-
-    const exit = await Effect.runPromiseExit(
-      AtomRegistry.getResult(registry, unmergeIssue, {
-        suspendOnWaiting: true,
-      }),
-    );
-
-    if (Exit.isSuccess(exit)) {
-      registry.refresh(issueEvents(this.issueId));
-    }
   }
 
   #changeLabel(id: string, label: Api.Label) {
-    registry.set(setLabel, {
-      params: { id },
-      payload: { label },
-      reactivityKeys: ["issues"],
+    return this.#action.run("label", label, async () => {
+      registry.set(setLabel, {
+        params: { id },
+        payload: { label },
+        reactivityKeys: ["issues"],
+      });
+
+      return failureOf(t("failed.label"), await run(setLabel));
     });
   }
 }

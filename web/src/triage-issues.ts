@@ -48,6 +48,11 @@ import { customElement, query, state } from "lit/decorators.js";
 import { join } from "lit/directives/join.js";
 import { ref } from "lit/directives/ref.js";
 import { repeat } from "lit/directives/repeat.js";
+import {
+  ActionController,
+  type Failure,
+  failureOf,
+} from "./ActionController.js";
 import { AtomController, registry } from "./AtomController.js";
 import { t } from "./i18n.js";
 import { changes } from "./read-only.js";
@@ -243,13 +248,47 @@ const sortedAs = {
   desc: ["descending", " ↓"],
 } as const;
 
-const actions: ReadonlyArray<readonly [string, string, BulkAction]> = [
-  [t("action.resolve"), mdiCheckCircleOutline, { status: "resolved" }],
-  [t("action.mute"), mdiBellOffOutline, { status: "muted" }],
-  [t("action.reopen"), mdiRestore, { status: "open" }],
-  [t("label.worth"), mdiThumbUpOutline, { label: "worth" }],
-  [t("label.noise"), mdiThumbDownOutline, { label: "noise" }],
+const actions: ReadonlyArray<
+  readonly [title: string, icon: string, action: BulkAction, failed: string]
+> = [
+  [
+    t("action.resolve"),
+    mdiCheckCircleOutline,
+    { status: "resolved" },
+    t("failed.resolve"),
+  ],
+  [t("action.mute"), mdiBellOffOutline, { status: "muted" }, t("failed.mute")],
+  [t("action.reopen"), mdiRestore, { status: "open" }, t("failed.reopen")],
+  [t("label.worth"), mdiThumbUpOutline, { label: "worth" }, t("failed.label")],
+  [
+    t("label.noise"),
+    mdiThumbDownOutline,
+    { label: "noise" },
+    t("failed.label"),
+  ],
 ];
+
+/** What to say of a bulk action some issues failed, and which went through. */
+const partly = (
+  what: string,
+  done: number,
+  results: ReadonlyArray<Exit.Exit<unknown, unknown>>,
+): Failure | undefined => {
+  const failed = results.filter(Exit.isFailure);
+  const [first] = failed;
+  const failure = first === undefined ? undefined : failureOf(what, first);
+
+  return failure === undefined || done === 0
+    ? failure
+    : {
+        what,
+        why: `${t("failed.partial", {
+          done,
+          total: results.length,
+          failed: failed.length,
+        })} ${failure.why}`,
+      };
+};
 
 /** Load the next page once the last drawn row is this close to the end. */
 const loadAhead = 10;
@@ -435,6 +474,35 @@ export class TriageIssues extends LitElement {
       @container bar (width < 46rem) {
         .bar .toolbar > .search {
           flex-basis: 6rem;
+        }
+      }
+
+      /* A phone with large text, where the toolbar's two rows scroll away and
+         leave the page to what's selected */
+      @media (max-width: 15.99rem) {
+        .bar {
+          top: -5.25rem;
+        }
+
+        /* A long message scrolls, rather than covering the issues */
+        .bar .failure {
+          --gw-alert-max-block-size: 35vh;
+        }
+      }
+
+      /* The filters and search take the first row, and the rest the next,
+         without their chevrons */
+      @container bar (width < 16rem) {
+        .bar .toolbar {
+          flex-wrap: wrap;
+        }
+
+        .bar .toolbar > .search {
+          flex-basis: calc(100% - 4rem);
+        }
+
+        .bar gw-menu-button::part(chevron) {
+          display: none;
         }
       }
 
@@ -738,9 +806,7 @@ export class TriageIssues extends LitElement {
       }
     | undefined;
 
-  readonly #bulk = new AtomController(this, () => bulkAction);
-
-  readonly #merge = new AtomController(this, () => mergeIssues);
+  readonly #action = new ActionController(this);
 
   readonly #rowHeights = new AtomController(this, () => rowHeights);
 
@@ -812,7 +878,7 @@ export class TriageIssues extends LitElement {
     }
 
     registry.set(listSettings, next);
-    this.rowSelection = {};
+    this.#clearSelection();
   }
 
   /**
@@ -970,7 +1036,7 @@ export class TriageIssues extends LitElement {
           >${t("refresh")}</gw-button
         >
       </div>
-      ${this.#renderSelection(selected)}
+      ${this.#renderSelection(selected)} ${this.#action.render("selection")}
     `;
   }
 
@@ -1086,8 +1152,6 @@ export class TriageIssues extends LitElement {
       return nothing;
     }
 
-    const busy = this.#bulk.value.waiting || this.#merge.value.waiting;
-
     return html`
       <gw-row
         class="selection"
@@ -1097,18 +1161,16 @@ export class TriageIssues extends LitElement {
       >
         <span>${t("selection.count", { count: ids.length })}</span>
         ${actions.map(
-          ([title, path, action]) => html`
+          ([title, path, action, failed]) => html`
             <gw-button
               size="small"
               variant="neutral"
               appearance="outlined"
               labels="auto"
               icon=${path}
-              ${changes(busy)}
-              @click=${() => {
-                registry.set(bulkAction, { ids, action });
-                this.rowSelection = {};
-              }}
+              ?loading=${this.#action.isPending(title)}
+              ${changes(this.#action.isOff(title))}
+              @click=${() => void this.#change(title, ids, action, failed)}
               >${title}</gw-button
             >
           `,
@@ -1123,14 +1185,9 @@ export class TriageIssues extends LitElement {
                   appearance="outlined"
                   labels="auto"
                   icon=${mdiCallMerge}
-                  ${changes(busy)}
-                  @click=${() => {
-                    registry.set(mergeIssues, {
-                      payload: { ids },
-                      reactivityKeys: ["issues"],
-                    });
-                    this.rowSelection = {};
-                  }}
+                  ?loading=${this.#action.isPending("merge")}
+                  ${changes(this.#action.isOff("merge"))}
+                  @click=${() => void this.#mergeAll(ids)}
                   >${t("selection.merge")}</gw-button
                 >
               `
@@ -1142,7 +1199,7 @@ export class TriageIssues extends LitElement {
           appearance="outlined"
           labels="auto"
           icon=${mdiDeleteOutline}
-          ${changes(busy)}
+          ${changes(this.#action.isOff("delete"))}
           @click=${(event: MouseEvent) => this.#askDelete(event, ids)}
           >${t("delete.action")}</gw-button
         >
@@ -1152,11 +1209,68 @@ export class TriageIssues extends LitElement {
           appearance="plain"
           labels="auto"
           icon=${mdiClose}
-          @click=${() => (this.rowSelection = {})}
+          @click=${() => this.#clearSelection()}
           >${t("selection.clear")}</gw-button
         >
       </gw-row>
     `;
+  }
+
+  #clearSelection() {
+    this.rowSelection = {};
+    this.#action.clear();
+  }
+
+  /** Unticks the issues an action is done with. */
+  #untick(done: ReadonlySet<string>) {
+    this.rowSelection = Object.fromEntries(
+      Object.entries(this.rowSelection).filter(([id]) => !done.has(id)),
+    );
+  }
+
+  /** Changes the ticked issues, leaving those that failed ticked. */
+  #change(
+    title: string,
+    ids: ReadonlyArray<string>,
+    action: BulkAction,
+    failed: string,
+  ) {
+    return this.#action.run("selection", title, async () => {
+      registry.set(bulkAction, { ids, action });
+
+      const exit = await run(bulkAction);
+
+      if (Exit.isFailure(exit)) {
+        return failureOf(failed, exit);
+      }
+
+      const done = ids.filter((_, index) => {
+        const result = exit.value[index];
+
+        return result !== undefined && Exit.isSuccess(result);
+      });
+
+      this.#untick(new Set(done));
+
+      return partly(failed, done.length, exit.value);
+    });
+  }
+
+  #mergeAll(ids: ReadonlyArray<string>) {
+    return this.#action.run("selection", "merge", async () => {
+      registry.set(mergeIssues, {
+        payload: { ids },
+        reactivityKeys: ["issues"],
+      });
+
+      const exit = await run(mergeIssues);
+
+      if (Exit.isSuccess(exit)) {
+        this.#untick(new Set(ids));
+      }
+
+      return failureOf(t("failed.merge"), exit);
+    });
   }
 
   #askDelete(event: MouseEvent, ids: ReadonlyArray<string>) {
@@ -1240,9 +1354,7 @@ export class TriageIssues extends LitElement {
           deleted.delete(issue.id);
         }
 
-        this.rowSelection = Object.fromEntries(
-          Object.entries(this.rowSelection).filter(([id]) => !deleted.has(id)),
-        );
+        this.#untick(deleted);
 
         const [failure] = failed;
 
@@ -1397,6 +1509,10 @@ export class TriageIssues extends LitElement {
       },
       onRowSelectionChange: (updater) => {
         this.rowSelection = functionalUpdate(updater, this.rowSelection);
+
+        if (Object.keys(this.rowSelection).length === 0) {
+          this.#action.clear();
+        }
       },
     });
 

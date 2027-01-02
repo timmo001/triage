@@ -79,6 +79,10 @@ The issues list and an issue's events are virtual lists: only the rows near the 
 
 While something loads, skeletons in `border` stand in for it, in the same shape, and pulse unless the system asks for reduced motion. The issues list fills the window with skeleton rows, and an issue's page shows its title, details and three event cards as skeletons. While the next page loads, a few more show at the end of the list.
 
+## Failed actions
+
+An action that fails shows an urgent, `danger` [`gw-alert`](https://groundwork.timmo.dev/components/status) under the controls it was pressed in, with what failed as its heading and why as its message. [`ActionController`](https://github.com/timmo001/triage/blob/main/web/src/ActionController.ts) runs every action that changes something, apart from deletes, whose confirmation shows its own, and keeps the focus on the button pressed. The next action takes the alert away.
+
 ## Buttons
 
 Buttons are on `surface` with a `border` outline and the `sm` radius. A pressed button, such as an active label, takes `accent` for its outline and text.

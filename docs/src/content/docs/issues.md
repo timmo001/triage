@@ -125,6 +125,8 @@ Tick issues, or a whole group, to resolve, mute, reopen or label them together, 
 
 **Delete**, beside ticked issues, and **Delete issue**, on an issue's page, [delete](#deleting) issues for good. The page also has a delete button on each host and each event. Each asks first, and says when backups are kept.
 
+When something you press doesn't work, the page says what failed and why beside it, and keeps your note or your ticked issues so you can try again. If only some of the ticked issues went through, it says how many, and leaves the rest ticked.
+
 Sign in with an [admin token](/setup/server#tokens). It's kept in that browser until you sign out. In the [Home Assistant app](/setup/server#home-assistant), open **Triage** in Home Assistant's sidebar instead, with no token needed.
 
 ## Decisions
