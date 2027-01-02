@@ -63,6 +63,7 @@
   "error.unreachable": "Impossibile raggiungere il server triage.",
   "error.server": "Il server triage ha avuto un problema.",
   "error.uncertain": "La modifica potrebbe essere stata applicata. Controlla la pagina prima di riprovare.",
+  "error.uploadStopped": "Il caricamento si è interrotto prima che il server ricevesse tutto.",
   "failed.resolve": "Impossibile risolvere",
   "failed.mute": "Impossibile silenziare",
   "failed.reopen": "Impossibile riaprire",

@@ -772,6 +772,21 @@ export const uploadBackup = (
       // Shows the Reload banner, as other requests from an old page do
       if (request.status === versionMismatchStatus) {
         update.mismatched();
+        reject(new Error(t("update.message")));
+
+        return;
+      }
+
+      if (request.status === 401) {
+        reject(new Error(t("error.tokenRefused")));
+
+        return;
+      }
+
+      if (request.status >= 500) {
+        reject(new Error(`${t("error.server")} ${t("error.uncertain")}`));
+
+        return;
       }
 
       reject(
@@ -784,7 +799,7 @@ export const uploadBackup = (
       );
     });
     request.addEventListener("error", () =>
-      reject(new Error("The upload stopped before the server had it all")),
+      reject(new Error(`${t("error.uploadStopped")} ${t("error.uncertain")}`)),
     );
     request.send(file);
   });

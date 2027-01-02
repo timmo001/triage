@@ -63,6 +63,7 @@
   "error.unreachable": "No se pudo conectar con el servidor de triage.",
   "error.server": "El servidor de triage tuvo un problema.",
   "error.uncertain": "Es posible que el cambio se haya aplicado. Revisa la página antes de intentarlo de nuevo.",
+  "error.uploadStopped": "La subida se detuvo antes de que el servidor recibiera el archivo completo.",
   "failed.resolve": "No se pudo resolver",
   "failed.mute": "No se pudo silenciar",
   "failed.reopen": "No se pudo reabrir",

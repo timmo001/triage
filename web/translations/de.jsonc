@@ -59,6 +59,7 @@
   "error.unreachable": "Der Triage-Server ist nicht erreichbar.",
   "error.server": "Beim Triage-Server ist ein Problem aufgetreten.",
   "error.uncertain": "Die Änderung wurde möglicherweise übernommen. Prüfe die Seite, bevor du es erneut versuchst.",
+  "error.uploadStopped": "Der Upload wurde unterbrochen, bevor der Server alles erhalten hat.",
   "failed.resolve": "Beheben fehlgeschlagen",
   "failed.mute": "Stummschalten fehlgeschlagen",
   "failed.reopen": "Wiederöffnen fehlgeschlagen",

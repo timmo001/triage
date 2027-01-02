@@ -72,6 +72,7 @@
   "error.unreachable": "Couldn't reach the triage server.",
   "error.server": "The triage server had a problem.",
   "error.uncertain": "The change may have gone through. Check the page before trying again.",
+  "error.uploadStopped": "The upload stopped before the server had it all.",
   "failed.resolve": "Resolving failed",
   "failed.mute": "Muting failed",
   "failed.reopen": "Reopening failed",

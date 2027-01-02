@@ -188,6 +188,10 @@ export class TriageIssue extends LitElement {
   static override styles = [
     shared,
     css`
+      :host {
+        container-type: inline-size;
+      }
+
       .back {
         display: inline-flex;
         align-items: center;
@@ -207,7 +211,7 @@ export class TriageIssue extends LitElement {
 
       dl {
         display: grid;
-        grid-template-columns: max-content 1fr;
+        grid-template-columns: max-content minmax(0, 1fr);
         gap: var(--triage-space-1-5) var(--triage-space-6);
         margin: 0 0 var(--triage-space-4);
       }
@@ -217,7 +221,31 @@ export class TriageIssue extends LitElement {
       }
 
       dd {
+        min-width: 0;
         margin: 0;
+        overflow-wrap: anywhere;
+      }
+
+      @media (max-width: 19.99rem) {
+        dl {
+          grid-template-columns: minmax(0, 1fr);
+          gap: var(--triage-space-1);
+        }
+
+        dd {
+          margin-bottom: var(--triage-space-1-5);
+        }
+      }
+
+      @container (width < 17rem) {
+        dl {
+          grid-template-columns: minmax(0, 1fr);
+          gap: var(--triage-space-1);
+        }
+
+        dd {
+          margin-bottom: var(--triage-space-1-5);
+        }
       }
 
       .hosts {
@@ -231,12 +259,14 @@ export class TriageIssue extends LitElement {
 
       .hosts li {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
-        gap: var(--triage-space-2);
+        gap: var(--triage-space-1) var(--triage-space-2);
       }
 
       .hosts li > span {
         min-width: 0;
+        overflow-wrap: anywhere;
       }
 
       .hosts .muted-text {
@@ -657,6 +687,25 @@ export class TriageIssue extends LitElement {
   /** The note being written, saved with a status change or on its own. */
   @state() accessor note = "";
 
+  /** Half-written notes kept per issue while the page stays open. */
+  readonly #drafts = new Map<string, string>();
+
+  /** Whether the user asked to fetch another page of events. */
+  #loadingMoreEvents = false;
+
+  /**
+   * Focus to restore after an action finishes and removes or disables the
+   * pressed control (Add note, Mute/Resolve/Reopen/Unmute, Unmerge).
+   */
+  #focusNext:
+    | {
+        readonly selector: string;
+        readonly run: number;
+      }
+    | undefined;
+
+  #focusRun = 0;
+
   readonly #detail = new AtomController(this, () => issue(this.issueId));
 
   readonly #action = new ActionController(this);
@@ -719,7 +768,7 @@ export class TriageIssue extends LitElement {
             .value=${this.note}
             @input=${(event: InputEvent) => {
               if (event.currentTarget instanceof HTMLTextAreaElement) {
-                this.note = event.currentTarget.value;
+                this.#setNote(event.currentTarget.value);
               }
             }}
           ></textarea>
@@ -727,6 +776,7 @@ export class TriageIssue extends LitElement {
             ${actions[value.issue.state].map(
               ([label, status, path, failed]) => html`
                 <gw-button
+                  class="status-action"
                   size="small"
                   variant="neutral"
                   appearance="outlined"
@@ -755,7 +805,7 @@ export class TriageIssue extends LitElement {
               variant="danger"
               appearance="outlined"
               icon=${mdiDeleteOutline}
-              ${changes()}
+              ${changes(this.#action.isOff("delete"))}
               @click=${(event: MouseEvent) =>
                 this.#ask(event, this.#issueDeletion(value))}
               >${t("delete.issue")}</gw-button
@@ -803,14 +853,17 @@ export class TriageIssue extends LitElement {
             <span class="muted-text">${t("issue.yourLabel")}</span>
             ${labels.map(
               ([text, label, path]) => html`
-                <button
+                <gw-button
+                  size="small"
+                  variant=${value.label === label ? "brand" : "neutral"}
+                  appearance="outlined"
+                  icon=${path}
                   aria-pressed=${value.label === label}
-                  aria-busy=${this.#action.isPending(label)}
+                  ?loading=${this.#action.isPending(label)}
                   ${changes(this.#action.isOff(label))}
                   @click=${() => void this.#changeLabel(value.issue.id, label)}
+                  >${text}</gw-button
                 >
-                  ${icon(path)} ${text}
-                </button>
               `,
             )}
           </div>
@@ -836,10 +889,41 @@ export class TriageIssue extends LitElement {
   }
 
   override willUpdate(changedProperties: PropertyValues<this>) {
-    // A confirmation asked on one issue doesn't follow to the next
+    // A confirmation, draft note, or copied indicator on one issue doesn't
+    // follow to the next.
     if (changedProperties.has("issueId")) {
+      const previous = changedProperties.get("issueId");
+
+      if (Predicate.isString(previous) && previous !== "") {
+        if (this.note === "") {
+          this.#drafts.delete(previous);
+        } else {
+          this.#drafts.set(previous, this.note);
+        }
+      }
+
+      this.note = this.#drafts.get(this.issueId) ?? "";
+      this.copied = false;
+      clearTimeout(this.#copyTimer);
+      this.#copyTimer = undefined;
+      this.#loadingMoreEvents = false;
+      this.#focusNext = undefined;
       this.confirm?.close();
       this.#action.reset();
+    }
+  }
+
+  #setNote(value: string) {
+    this.note = value;
+
+    if (this.issueId === "") {
+      return;
+    }
+
+    if (value === "") {
+      this.#drafts.delete(this.issueId);
+    } else {
+      this.#drafts.set(this.issueId, value);
     }
   }
 
@@ -953,17 +1037,29 @@ export class TriageIssue extends LitElement {
       return undefined;
     }
 
-    // The events are paged, so they don't refresh with the issue
-    registry.refresh(issueEvents(page));
+    // The events are paged, so they don't refresh with the issue. Only refresh
+    // when the server answered or may have applied the delete; when it's down,
+    // leave the currently shown events alone.
+    if (Exit.isSuccess(exit)) {
+      this.#loadingMoreEvents = false;
+      registry.refresh(issueEvents(page));
 
-    return Exit.isSuccess(exit)
-      ? undefined
-      : stoppedBy(exit.cause, confirmation);
+      return undefined;
+    }
+
+    if (uncertainOutcome(exit.cause)) {
+      this.#loadingMoreEvents = false;
+      registry.set(refreshIssueEventsIfReachable, page);
+    }
+
+    return stoppedBy(exit.cause, confirmation);
   }
 
   #renderFingerprints(review: Api.IssueReview) {
     return html`
-      <h2>${t("issue.fingerprints")}</h2>
+      <h2 class="fingerprints-heading" tabindex="-1">
+        ${t("issue.fingerprints")}
+      </h2>
       <p class="muted-text">${t("fingerprints.hint")}</p>
       <ul class="fingerprints">
         ${review.fingerprints.map(
@@ -976,14 +1072,18 @@ export class TriageIssue extends LitElement {
                   ? nothing
                   : html`<span class="muted-text">${rules[rule]}</span>`
               }
-              <button
-                aria-busy=${this.#action.isPending(fingerprint)}
+              <gw-button
+                class="unmerge-action"
+                size="small"
+                variant="neutral"
+                appearance="outlined"
+                icon=${mdiCallSplit}
+                ?loading=${this.#action.isPending(fingerprint)}
                 ${changes(this.#action.isOff(fingerprint))}
                 @click=${() =>
                   void this.#splitOut(review.issue.id, fingerprint)}
+                >${t("fingerprints.unmerge")}</gw-button
               >
-                ${icon(mdiCallSplit)} ${t("fingerprints.unmerge")}
-              </button>
               ${this.#action.render(fingerprint)}
             </li>
           `,
@@ -1028,7 +1128,7 @@ export class TriageIssue extends LitElement {
       : nothing;
   }
 
-  /** Keeps the events already loaded when a later page fails. */
+  /** Keeps the events already loaded when a later page or refresh fails. */
   #renderEventsFailure(failure: TemplateResult) {
     const result = this.#events.value;
 
@@ -1041,9 +1141,12 @@ export class TriageIssue extends LitElement {
       onSome: ({ value }) =>
         this.#renderEventList(
           value.items,
-          renderLoadMoreFailed(t("issue.loadMoreFailed"), () =>
-            registry.refresh(issueEvents(this.issueId)),
-          ),
+          this.#loadingMoreEvents
+            ? renderLoadMoreFailed(t("issue.loadMoreFailed"), () => {
+                this.#loadingMoreEvents = true;
+                registry.set(issueEvents(this.issueId), undefined);
+              })
+            : nothing,
         ),
     });
   }
@@ -1143,6 +1246,10 @@ export class TriageIssue extends LitElement {
 
     const result = this.#events.value;
 
+    if (AsyncResult.isSuccess(result) && !result.waiting) {
+      this.#loadingMoreEvents = false;
+    }
+
     if (!AsyncResult.isSuccess(result) || result.waiting || result.value.done) {
       return;
     }
@@ -1167,6 +1274,7 @@ export class TriageIssue extends LitElement {
     const last = virtualizer.getVirtualItems().at(-1);
 
     if (last !== undefined && last.index >= virtualizer.options.count - 3) {
+      this.#loadingMoreEvents = true;
       registry.set(issueEvents(this.issueId), undefined);
     }
   }
@@ -1231,8 +1339,42 @@ export class TriageIssue extends LitElement {
     }, 2000);
   }
 
-  #changeStatus(id: string, status: Issue.Status, failed: string) {
-    return this.#action.run("status", status, async () => {
+  async #focusTarget(selector: string) {
+    await this.updateComplete;
+
+    const target = this.shadowRoot?.querySelector(selector);
+
+    if (target instanceof LitElement) {
+      await target.updateComplete;
+    }
+
+    if (target instanceof HTMLElement) {
+      target.focus();
+    }
+  }
+
+  #scheduleFocus(selector: string) {
+    this.#focusRun += 1;
+    this.#focusNext = { selector, run: this.#focusRun };
+  }
+
+  #restoreScheduledFocus(run: number) {
+    const pending = this.#focusNext;
+
+    if (pending === undefined || pending.run !== run) {
+      return;
+    }
+
+    this.#focusNext = undefined;
+    void this.#focusTarget(pending.selector);
+  }
+
+  async #changeStatus(id: string, status: Issue.Status, failed: string) {
+    this.#scheduleFocus(".status-action");
+
+    const focusRun = this.#focusRun;
+
+    const ok = await this.#action.run("status", status, async () => {
       const note = this.note.trim();
 
       registry.set(setStatus, {
@@ -1246,16 +1388,26 @@ export class TriageIssue extends LitElement {
 
       return failureOf(failed, exit);
     });
+
+    if (ok) {
+      this.#restoreScheduledFocus(focusRun);
+    }
+
+    return ok;
   }
 
-  #saveNote(id: string) {
+  async #saveNote(id: string) {
     const text = this.note.trim();
 
     if (text === "") {
-      return Promise.resolve(false);
+      return false;
     }
 
-    return this.#action.run("status", "note", async () => {
+    this.#scheduleFocus(".note-input");
+
+    const focusRun = this.#focusRun;
+
+    const ok = await this.#action.run("status", "note", async () => {
       registry.set(addNote, {
         params: { id },
         payload: { text },
@@ -1267,6 +1419,12 @@ export class TriageIssue extends LitElement {
 
       return failureOf(t("failed.note"), exit);
     });
+
+    if (ok) {
+      this.#restoreScheduledFocus(focusRun);
+    }
+
+    return ok;
   }
 
   /**
@@ -1275,13 +1433,17 @@ export class TriageIssue extends LitElement {
    */
   #clearNoteAfter(exit: Exit.Exit<unknown, unknown>, sent: string) {
     if (Exit.isSuccess(exit) && this.note.trim() === sent) {
-      this.note = "";
+      this.#setNote("");
     }
   }
 
   /** Unmerges a fingerprint, then reloads the events, which moved out with it. */
-  #splitOut(id: string, fingerprint: string) {
-    return this.#action.run(fingerprint, fingerprint, async () => {
+  async #splitOut(id: string, fingerprint: string) {
+    this.#scheduleFocus(".unmerge-action, .fingerprints-heading, .agent");
+
+    const focusRun = this.#focusRun;
+
+    const ok = await this.#action.run(fingerprint, fingerprint, async () => {
       registry.set(unmergeIssue, {
         params: { id },
         payload: { fingerprint },
@@ -1290,13 +1452,21 @@ export class TriageIssue extends LitElement {
       const exit = await run(unmergeIssue);
 
       if (Exit.isSuccess(exit)) {
+        this.#loadingMoreEvents = false;
         registry.refresh(issueEvents(this.issueId));
       } else if (uncertainOutcome(exit.cause)) {
+        this.#loadingMoreEvents = false;
         registry.set(refreshIssueEventsIfReachable, this.issueId);
       }
 
       return failureOf(t("failed.unmerge"), exit);
     });
+
+    if (ok) {
+      this.#restoreScheduledFocus(focusRun);
+    }
+
+    return ok;
   }
 
   #changeLabel(id: string, label: Api.Label) {

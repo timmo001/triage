@@ -62,6 +62,7 @@
   "error.unreachable": "Kan de triage-server niet bereiken.",
   "error.server": "De triage-server had een probleem.",
   "error.uncertain": "De wijziging is mogelijk doorgevoerd. Controleer de pagina voordat je het opnieuw probeert.",
+  "error.uploadStopped": "Het uploaden is gestopt voordat de server alles heeft ontvangen.",
   "failed.resolve": "Oplossen mislukt",
   "failed.mute": "Dempen mislukt",
   "failed.reopen": "Heropenen mislukt",

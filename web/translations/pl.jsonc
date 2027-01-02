@@ -69,6 +69,7 @@
   "error.unreachable": "Nie udało się połączyć z serwerem triage.",
   "error.server": "Na serwerze triage wystąpił problem.",
   "error.uncertain": "Zmiana mogła zostać zapisana. Sprawdź stronę przed ponowną próbą.",
+  "error.uploadStopped": "Przesyłanie zostało przerwane, zanim serwer otrzymał całość.",
   "failed.resolve": "Nie udało się rozwiązać",
   "failed.mute": "Nie udało się wyciszyć",
   "failed.reopen": "Nie udało się otworzyć ponownie",

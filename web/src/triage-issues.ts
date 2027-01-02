@@ -782,6 +782,16 @@ export class TriageIssues extends LitElement {
   /** The rows, whose offset tells the virtualiser where the list starts. */
   @query('[role="rowgroup"]') accessor rowGroup: HTMLElement | null = null;
 
+  /** The selection action bar, shown while at least one loaded issue is ticked. */
+  @query(".selection") accessor selectionBar: HTMLElement | null = null;
+
+  /** The select-all checkbox in the table header, or a toolbar fallback. */
+  @query('.head input[type="checkbox"]')
+  accessor selectAllCheckbox: HTMLElement | null = null;
+
+  @query(".bar gw-input, .bar gw-button")
+  accessor toolbarFallback: HTMLElement | null = null;
+
   readonly #settings = new AtomController(this, () => listSettings);
 
   readonly #collapsed = new AtomController(this, () => collapsedGroups);
@@ -902,6 +912,7 @@ export class TriageIssues extends LitElement {
   }
 
   #refresh() {
+    this.#loadingMore = false;
     registry.refresh(issueList);
     registry.refresh(issueCounts);
     registry.refresh(searchIssues);
@@ -1209,16 +1220,20 @@ export class TriageIssues extends LitElement {
           appearance="plain"
           labels="auto"
           icon=${mdiClose}
-          @click=${() => this.#clearSelection()}
+          @click=${() => this.#clearSelection({ focus: true })}
           >${t("selection.clear")}</gw-button
         >
       </gw-row>
     `;
   }
 
-  #clearSelection() {
+  #clearSelection(options?: { readonly focus?: boolean }) {
     this.rowSelection = {};
     this.#action.clear();
+
+    if (options?.focus === true) {
+      void this.#focusAfterSelectionCleared();
+    }
   }
 
   /** Unticks the issues an action is done with. */
@@ -1228,14 +1243,30 @@ export class TriageIssues extends LitElement {
     );
   }
 
+  async #focusAfterSelectionCleared() {
+    await this.updateComplete;
+
+    if (this.selectionBar !== null) {
+      return;
+    }
+
+    const target = this.selectAllCheckbox ?? this.toolbarFallback;
+
+    if (target instanceof LitElement) {
+      await target.updateComplete;
+    }
+
+    target?.focus();
+  }
+
   /** Changes the ticked issues, leaving those that failed ticked. */
-  #change(
+  async #change(
     title: string,
     ids: ReadonlyArray<string>,
     action: BulkAction,
     failed: string,
   ) {
-    return this.#action.run("selection", title, async () => {
+    const ok = await this.#action.run("selection", title, async () => {
       registry.set(bulkAction, { ids, action });
 
       const exit = await run(bulkAction);
@@ -1254,10 +1285,16 @@ export class TriageIssues extends LitElement {
 
       return partly(failed, done.length, exit.value);
     });
+
+    if (ok) {
+      void this.#focusAfterSelectionCleared();
+    }
+
+    return ok;
   }
 
-  #mergeAll(ids: ReadonlyArray<string>) {
-    return this.#action.run("selection", "merge", async () => {
+  async #mergeAll(ids: ReadonlyArray<string>) {
+    const ok = await this.#action.run("selection", "merge", async () => {
       registry.set(mergeIssues, {
         payload: { ids },
       });
@@ -1270,6 +1307,12 @@ export class TriageIssues extends LitElement {
 
       return failureOf(t("failed.merge"), exit);
     });
+
+    if (ok) {
+      void this.#focusAfterSelectionCleared();
+    }
+
+    return ok;
   }
 
   #askDelete(event: MouseEvent, ids: ReadonlyArray<string>) {
@@ -1362,6 +1405,8 @@ export class TriageIssues extends LitElement {
         const [failure] = failed;
 
         if (failure === undefined) {
+          void this.#focusAfterSelectionCleared();
+
           return undefined;
         }
 
@@ -1589,7 +1634,14 @@ export class TriageIssues extends LitElement {
     `;
   }
 
-  /** Keeps the issues already loaded when a later page fails. */
+  /** Whether the user scrolled to load a later page of issues. */
+  #loadingMore = false;
+
+  /**
+   * Keeps the issues already loaded when a later page or refresh fails. Only a
+   * failed "load more" shows "Couldn't load more issues."; a failed refresh
+   * leaves what's already shown without claiming someone asked for more.
+   */
   #renderFailure(failure: TemplateResult) {
     const result = this.#issues.value;
 
@@ -1602,9 +1654,12 @@ export class TriageIssues extends LitElement {
       onSome: ({ value }) =>
         this.#renderList(
           value.items,
-          renderLoadMoreFailed(t("issues.loadMoreFailed"), () =>
-            this.#refresh(),
-          ),
+          this.#loadingMore
+            ? renderLoadMoreFailed(t("issues.loadMoreFailed"), () => {
+                this.#loadingMore = true;
+                registry.set(issueList, undefined);
+              })
+            : nothing,
         ),
     });
   }
@@ -1678,6 +1733,8 @@ export class TriageIssues extends LitElement {
       return;
     }
 
+    this.#loadingMore = false;
+
     requestValues(result.value.items.map((issue) => issue.title));
 
     // Fetch the next page as the last loaded rows scroll into view.
@@ -1686,6 +1743,7 @@ export class TriageIssues extends LitElement {
       last !== undefined &&
       last.index >= virtualizer.options.count - loadAhead
     ) {
+      this.#loadingMore = true;
       registry.set(issueList, undefined);
     }
 

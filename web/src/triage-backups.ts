@@ -190,6 +190,10 @@ export class TriageBackups extends LitElement {
 
   @query("gw-dialog") accessor dialog: GwDialog | null = null;
 
+  @query(".from-file") accessor fromFileButton: HTMLElement | null = null;
+
+  @query("a.back, gw-button") accessor fallbackFocus: HTMLElement | null = null;
+
   @query("input[type=file]") accessor fileInput: HTMLInputElement | null = null;
 
   readonly #onLargeText = () => this.requestUpdate();
@@ -323,7 +327,13 @@ export class TriageBackups extends LitElement {
                               labels="hide"
                               label=${t("backups.restoreNamed", { name: backup.name })}
                               ${changes(this.#action.isOff("restore"))}
-                              @click=${() => this.#ask({ name: backup.name })}
+                              @click=${(event: MouseEvent) =>
+                                this.#ask(
+                                  { name: backup.name },
+                                  event.currentTarget instanceof Element
+                                    ? event.currentTarget
+                                    : null,
+                                )}
                               >${t("backups.restore")}</gw-button
                             >
                             <gw-button
@@ -351,6 +361,7 @@ export class TriageBackups extends LitElement {
         <p class="muted-text">${t("backups.fromFileHint")}</p>
         <div class="actions">
           <gw-button
+            class="from-file"
             ?wrap=${largeTextQuery.matches}
             icon=${mdiUpload}
             ${changes(this.#action.isOff("restore"))}
@@ -430,11 +441,15 @@ export class TriageBackups extends LitElement {
     });
   }
 
-  #ask(backup: Chosen) {
+  /** Where focus returns if the dialog closes itself (for example on 426). */
+  #opener: HTMLElement | undefined;
+
+  #ask(backup: Chosen, opener?: Element | null) {
     if (this.#action.busy) {
       return;
     }
 
+    this.#opener = opener instanceof HTMLElement ? opener : undefined;
     this.#closing = false;
     this.chosen = backup;
     this.progress = "";
@@ -454,7 +469,7 @@ export class TriageBackups extends LitElement {
     input.value = "";
 
     if (file !== undefined) {
-      this.#ask({ file });
+      this.#ask({ file }, this.fromFileButton);
     }
   };
 
@@ -498,7 +513,7 @@ export class TriageBackups extends LitElement {
     this.progress = "";
 
     // Trying again can't help a page on an old version, so the dialog makes
-    // way for the banner it covers
+    // way for the banner it covers, and returns focus once it closes.
     if (update.stale()) {
       this.#closing = true;
       this.dialog?.close();
@@ -512,9 +527,32 @@ export class TriageBackups extends LitElement {
     return failure;
   }
 
-  /** While a restore runs, the dialog stays open. */
+  async #focusAfterClose() {
+    await this.updateComplete;
+
+    const opener = this.#opener;
+
+    this.#opener = undefined;
+
+    if (opener?.isConnected === true) {
+      opener.focus();
+
+      return;
+    }
+
+    this.fallbackFocus?.focus();
+  }
+
+  /** While a restore runs, the dialog stays open; once closed on 426, focus returns. */
   readonly #onDialogClose = () => {
-    if (this.#action.isPending("restore") && !this.#closing) {
+    if (this.#closing) {
+      this.#closing = false;
+      void this.#focusAfterClose();
+
+      return;
+    }
+
+    if (this.#action.isPending("restore")) {
       this.dialog?.show();
     }
   };
