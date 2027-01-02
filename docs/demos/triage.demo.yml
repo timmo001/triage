@@ -1,0 +1,49 @@
+title: Triage
+source: web
+tagline: Crashes and errors from all your machines
+note: Made-up data
+site:
+  build: bun web/build-demo.ts
+  dir: docs/public
+# The flag holds back one crash until Refresh is pressed
+url: /embeds/demo/?arriving
+views:
+  wide:
+    viewport: 1040x472
+    hide:
+      # The title card says it's made up
+      - gw-banner
+steps:
+  - id: list
+    caption: Problems from every machine, in one list
+    do: []
+    hold: 2.5
+  - id: refresh
+    caption: Refresh, and a new crash appears
+    do:
+      - press: 'role=button[name="Refresh"]'
+      - wait: 'role=link[name="photo-viewer crashed with SIGBUS"]'
+    hold: 2.5
+  - id: open
+    caption: Open it to see what happened
+    do:
+      - press: 'role=link[name="photo-viewer crashed with SIGBUS"]'
+      - wait: 'role=heading[name="photo-viewer crashed with SIGBUS"]'
+    hold: 1
+  - id: cause
+    caption: "Its likely cause: the app itself"
+    do:
+      - scroll: { by: 805 }
+    hold: 3
+  - id: fix
+    caption: And a suggested fix
+    do: []
+    hold: 5.5
+poster: fix
+end:
+  - triage.timmo.dev
+sound: docs/demos/triage.flac
+watch:
+  - web/src
+  - web/demo.html
+  - web/build-demo.ts

@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist-ts/
 docs/public/embeds/
+docs/demos/.out/
 .opencode/references/
 .tear-failures/
 .env
