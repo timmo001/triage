@@ -15,6 +15,11 @@ search:
     frames={[
       { name: "triage", src: "/embeds/demo/", title: "Triage's web page, with made-up data", label: "Your machines' issues" },
     ]}
+    jumps={[
+      { label: "Back after a fix", change: { open: "96294c53063b0e7f" }, say: "This backup was marked as fixed, then timed out again, so its issue came back." },
+      { label: "Out of memory", change: { open: "24bd9863ef71c99a" }, say: "The file indexer used up the memory, so Linux stopped it." },
+      { label: "Suggested fix", change: { open: "d36450ae11d2e9d9", show: "fix" }, say: "A model suggested this fix for the panel's crash." },
+    ]}
   >
     <span slot="note">The real web page, with made-up data. Nothing leaves this page.</span>
   </DemoStage>

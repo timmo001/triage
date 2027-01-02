@@ -16,6 +16,16 @@ const demo = path.join(
   "demo",
 );
 
+const homePage = path.join(
+  import.meta.dir,
+  "..",
+  "docs",
+  "src",
+  "content",
+  "docs",
+  "index.mdx",
+);
+
 const base = "/embeds/demo/";
 
 class ClickThroughError extends Data.TaggedError("ClickThroughError")<{
@@ -113,6 +123,7 @@ const all = `const all = (selector, root = document) => [
 
 const clickThrough = Effect.gen(function* () {
   const running = yield* server;
+  const fs = yield* FileSystem.FileSystem;
   const home = new URL(base, running.url).href;
   const problems: Array<string> = [];
 
@@ -300,6 +311,27 @@ const clickThrough = Effect.gen(function* () {
 
   if ((yield* evaluate(told)) !== first) {
     problems.push("the page was told of an issue it asked for itself");
+  }
+
+  // The home page's own jumps, which would do nothing if their issues went
+  const jumps = [
+    ...(yield* fs.readFileString(homePage)).matchAll(/change: (\{[^}]*\})/g),
+  ].map(([, change = ""]) => change);
+
+  if (jumps.length === 0) {
+    problems.push("no jumps were found on the docs home page");
+  }
+
+  for (const jump of jumps) {
+    yield* evaluate(`apply(${jump})`);
+    yield* until(
+      `what ${jump} jumps to`,
+      `${shown} === (${jump}).open && ((${jump}).show !== "fix" ||
+        all(".suggestions > li", frames[0].document).some((fix) => {
+          const { top } = fix.getBoundingClientRect();
+          return top > 0 && top < frames[0].innerHeight;
+        }))`,
+    );
   }
 
   if (requests === 0) {
