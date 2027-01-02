@@ -32,6 +32,33 @@ describe("correctUserUnit", () => {
       "```bash\nsystemctl stop app\njournalctl \\\n  -u app\n```",
       "```bash\nsystemctl --user stop app\njournalctl \\\n  --user-unit app\n```",
     ],
+    ["sudo systemctl --user restart app", "systemctl --user restart app"],
+    ["systemctl status other app", "systemctl --user status other app"],
+    [
+      "Run `sudo systemctl restart other app.service --now` again.",
+      "Run `systemctl --user restart other app.service --now` again.",
+    ],
+    [
+      "Run systemctl restart other.service app again.",
+      "Run systemctl --user restart other.service app again.",
+    ],
+    [
+      "systemctl -o short status -n all app",
+      "systemctl --user -o short status -n all app",
+    ],
+    [
+      "systemctl kill --signal TERM app",
+      "systemctl --user kill --signal TERM app",
+    ],
+    [
+      "systemctl show -p ActiveState app",
+      "systemctl --user show -p ActiveState app",
+    ],
+    [
+      "sudo systemctl \\\n  restart \\\n  app",
+      "systemctl --user \\\n  restart \\\n  app",
+    ],
+    ["journalctl -u \\\n  app", "journalctl --user-unit \\\n  app"],
   ])("corrects %j", (wrong, right) => {
     expect(correctUserUnit(wrong, { unit, scope: "user" })).toBe(right);
     expect(correctUserUnit(right, { unit, scope: "user" })).toBe(right);
@@ -58,6 +85,14 @@ describe("correctUserUnit", () => {
     "sudo systemctl restart app@1.service",
     "sudo systemctl daemon-reload",
     "Use systemctl to restart app, or edit app.service.",
+    "Run systemctl status and app shows as failed.",
+    "Run `systemctl status`, which says app failed, then check `app`.",
+    "systemctl status shows app is failing.",
+    "sudo systemctl --user restart other",
+    "sudo systemctl --user --machine=someone@ restart app",
+    "sudo systemctl --system restart other app",
+    "systemctl restart other app-helper my-app app.timer",
+    "`systemctl restart other # not app`",
   ])("leaves %j", (text) => {
     expect(correctUserUnit(text, { unit, scope: "user" })).toBe(text);
   });

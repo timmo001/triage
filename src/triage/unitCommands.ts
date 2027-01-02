@@ -21,13 +21,66 @@ export const unitCommands = (
  * next command in the same sentence.
  */
 const commandPattern =
-  /(?:\bsudo\s+)?\b(?:journalctl|systemctl)\b(?:\\\n|(?!\b(?:sudo\s+)?(?:journalctl|systemctl)\b)[^\n`|;&])*/g;
+  /(?:\bsudo(?:\s|\\\n)+)?\b(?:journalctl|systemctl)\b(?:\\\n|(?!\b(?:sudo(?:\s|\\\n)+)?(?:journalctl|systemctl)\b)[^\n`|;&])*/g;
 
-const verbs =
-  "status|start|stop|restart|try-restart|reload|reload-or-restart|enable|disable|reenable|mask|unmask|edit|revert|cat|show|kill|clean|reset-failed|is-active|is-enabled|is-failed|list-dependencies";
+/** Space between a command's words, with any line continuations. */
+const gap = String.raw`(?:\s|\\\n)`;
 
-/** Options around `systemctl`'s verb, such as `--no-pager` or `-n 50`. */
-const options = String.raw`(?:\s+-\S+(?:\s+\d+)?)*`;
+const verbs = new Set(
+  "status start stop restart try-restart reload reload-or-restart enable disable reenable mask unmask edit revert cat show kill clean reset-failed is-active is-enabled is-failed list-dependencies".split(
+    " ",
+  ),
+);
+
+/**
+ * The `systemctl` options whose value is the next word, unless it's joined on.
+ * Not `--host` and `--machine`, whose units aren't this machine's.
+ */
+const takesValue =
+  /^(?:-[^-tpPsno]*[tpPsno]|--(?:type|state|property|signal|lines|output|what|kill-whom|kill-who|kill-value|job-mode|preset-mode|check-inhibitors|drop-in|timestamp))$/;
+
+const elsewhere = /\s(?:-[a-zA-Z]*[HM]|--(?:host|machine)(?=[\s=]))/;
+
+/** A word that can only be a unit, even in a sentence. */
+const unitFile =
+  /^(["']?)[\w@.:\\*-]+\.(?:service|socket|timer|target|path|mount|automount|slice|scope)\1$/;
+
+const unitWord = /^(["']?)[\w@.:\\*-]+\1$/;
+
+/**
+ * Whether these words are a `systemctl` command on the unit `name` matches,
+ * after any `other` units.
+ */
+const actsOn = (words: ReadonlyArray<string>, name: RegExp, other: RegExp) => {
+  const program = words.indexOf("systemctl");
+  let verb = false;
+
+  if (program === -1) {
+    return false;
+  }
+
+  for (let index = program + 1; index < words.length; index++) {
+    const word = words[index] ?? "";
+
+    if (/^-./.test(word)) {
+      if (takesValue.test(word)) {
+        index++;
+      }
+    } else if (!verb) {
+      if (!verbs.has(word)) {
+        return false;
+      }
+
+      verb = true;
+    } else if (name.test(word)) {
+      return true;
+    } else if (!other.test(word)) {
+      return false;
+    }
+  }
+
+  return false;
+};
 
 /**
  * Point the commands in `text` that name a user unit at the user's manager
@@ -46,30 +99,66 @@ export const correctUserUnit = (
   // The whole name, so `app` isn't found in `app-helper` or `app.timer`.
   const name = String.raw`(?<quote>["']?)${RegExp.escape(unit.replace(/\.service$/, ""))}(?:\.service)?\k<quote>(?!\.?[\w@:\\*-])`;
 
-  const systemctl = new RegExp(
-    String.raw`systemctl(?=${options}\s+(?:${verbs})${options}\s+${name})`,
+  const startsWithName = new RegExp(`^${name}`);
+  const isName = new RegExp(`^${name}$`);
+
+  const journalUnit = new RegExp(
+    String.raw`\s(?:-[a-zA-Z]*u${gap}*|--(?:user-)?unit(?:${gap}+|=))${name}`,
   );
 
   const shortFlag = new RegExp(
-    String.raw`(?<=\s)-([a-zA-Z]*)u\s*(?=${name})`,
+    String.raw`(?<=\s)-([a-zA-Z]*)u(${gap}*)(?=${name})`,
     "g",
   );
 
   const longFlag = new RegExp(
-    String.raw`(?<=\s)--unit(?=(?:\s+|=)${name})`,
+    String.raw`(?<=\s)--unit(?=(?:${gap}+|=)${name})`,
     "g",
   );
 
-  return text.replace(commandPattern, (command) => {
-    const scoped = /\s--(?:user|system)(?=\s|$)/.test(command)
-      ? command
-      : command
-          .replace(systemctl, "systemctl --user")
-          .replace(shortFlag, (_, flags: string) =>
-            flags === "" ? "--user-unit " : `-${flags} --user-unit `,
-          )
-          .replace(longFlag, "--user-unit");
+  let previous = 0;
+  let ticks = 0;
 
-    return scoped === command ? command : scoped.replace(/^sudo\s+/, "");
+  return text.replace(commandPattern, (command, offset: number) => {
+    const before = text.slice(previous, offset);
+
+    previous = offset;
+    ticks += before.match(/`+/g)?.length ?? 0;
+
+    const words = command.match(/(?:(?!\\\n)\S)+/g) ?? [];
+
+    // A plain word before the unit is another service in code, or on a line
+    // that ends with the unit, but in a sentence it's only a word.
+    const isCode =
+      ticks % 2 === 1 ||
+      (/^[ \t]*(?:\$[ \t]+)?$/.test(
+        before.slice(before.lastIndexOf("\n") + 1),
+      ) &&
+        isName.test(words.findLast((word) => !word.startsWith("-")) ?? ""));
+
+    const acts = actsOn(words, startsWithName, isCode ? unitWord : unitFile);
+    const scoped = /\s--user(?=\s|$)/.test(command);
+
+    if (
+      !(acts || journalUnit.test(command)) ||
+      /\s--system(?=\s|$)/.test(command) ||
+      (scoped && elsewhere.test(command))
+    ) {
+      return command;
+    }
+
+    const asUser = command.replace(/^sudo(?:\s|\\\n)+/, "");
+
+    if (scoped) {
+      return asUser;
+    }
+
+    return (acts ? asUser.replace("systemctl", "systemctl --user") : asUser)
+      .replace(
+        shortFlag,
+        (_, flags: string, space: string) =>
+          `${flags === "" ? "" : `-${flags} `}--user-unit${space || " "}`,
+      )
+      .replace(longFlag, "--user-unit");
   });
 };
