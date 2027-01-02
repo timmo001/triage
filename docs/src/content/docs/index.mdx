@@ -25,6 +25,15 @@ search:
 <InstallSwitch href="/install">
   <InstallOption platform="Linux" variant="Arch">
 
+Add the signing key, check the fingerprint is `F94469C08E3B717014E2815FA026A3671E9151DA`, then trust it:
+
+```bash
+curl -fsSLO https://packages.timmo.dev/timmo-arch-repo.asc
+sudo pacman-key --add timmo-arch-repo.asc
+sudo pacman-key --finger F94469C08E3B717014E2815FA026A3671E9151DA
+sudo pacman-key --lsign-key F94469C08E3B717014E2815FA026A3671E9151DA
+```
+
 Add the repository to `/etc/pacman.conf`, before the others:
 
 ```ini
@@ -96,10 +105,10 @@ Then [run a server](/setup/server) and [add your machines](/setup/hosts).
 ## Questions
 
 <Question question="What does it read?">
-  Each machine's systemd journal. It keeps crashes, failed services, programs killed for memory and errors, with a few lines from just before. It counts warnings too. [What's captured](/privacy#whats-captured).
+  Each machine's systemd journal. It keeps crashes, failed services, programs killed for memory and errors. Crashes and failures come with a few lines from just before. It counts warnings too. [What's captured](/privacy#whats-captured).
 </Question>
 <Question question="Where do my logs go?">
-  To a server you run. Nothing goes to a model or an agent unless you set one up. Passwords, addresses and names are taken out on each machine first, but that can miss something unusual. [Where data goes](/privacy#where-data-goes).
+  To a server you run. Nothing goes to a model or an agent unless you set one up. Passwords, addresses, and user and host names are taken out on each machine first, but that can miss something unusual. [Where data goes](/privacy#where-data-goes).
 </Question>
 <Question question="Does it need AI?">
   No. Collecting and grouping work without it. Deciding and suggesting are off until you turn them on, and stop at their daily limits. [Your choices](/choices).
