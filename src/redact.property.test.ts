@@ -247,6 +247,76 @@ describe("redact", () => {
     );
   }
 
+  const sensitiveKey = gen.constantFrom(
+    "password",
+    "access_token",
+    "clientSecret",
+    "X-Api-Key",
+    "Authorization",
+    "serialNumber",
+    "ssid",
+  );
+
+  propTest(
+    "redacts JSON's values and leaves it parseable",
+    property(
+      words,
+      before,
+      // Those whose values have run on past a string's end, or started after
+      // one's escape
+      gen.oneOf(
+        kinds["credentials in a URL"],
+        kinds["bearer tokens"],
+        kinds["passwords, tokens and API keys"],
+        kinds["email addresses"],
+        kinds["home directories"],
+        kinds.UUIDs,
+        kinds["IPv4 addresses"],
+        kinds["long tokens"],
+        kinds["serial numbers"],
+        kinds["quoted Wi-Fi network names"],
+      ),
+      after,
+      sensitiveKey,
+      joined(text(`${mixed}"'\\{}[],: `, 0, 12), text(mixed, 8, 12)),
+      gen.constantFrom(undefined, 2),
+      gen.constantFrom(false, true),
+      (start, opening, planted, end, key, value, indent, nested, cx) => {
+        const around = `${start}${opening}${end}${key}`.toLowerCase();
+        const secrets = [...planted.secrets, value];
+
+        cx.assume(
+          !secrets.some((secret) => around.includes(secret.toLowerCase())),
+        );
+
+        const log = {
+          level: "error",
+          said: `${start}${opening}${planted.written}${end}`,
+          [key]: value,
+          last: 2,
+        };
+
+        const line = JSON.stringify(
+          nested ? { body: JSON.stringify(log), last: 2 } : log,
+          null,
+          indent,
+        );
+
+        const result = JSON.parse(redact(line));
+        const inner = nested ? JSON.parse(result.body) : result;
+
+        expect(Object.keys(inner)).toEqual(Object.keys(log));
+        expect([result.last, inner.last, inner.level]).toEqual([2, 2, "error"]);
+
+        for (const secret of secrets) {
+          expect(`${inner.said}\n${inner[key]}`.toLowerCase()).not.toContain(
+            secret.toLowerCase(),
+          );
+        }
+      },
+    ),
+  );
+
   const unitType = gen.constantFrom(
     "service",
     "socket",

@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { Config, Context, Effect, FileSystem, Layer, Schema } from "effect";
+import { redactJson, redactQuotedKeys } from "./redactJson.js";
 
 /**
  * The kinds of personal detail redaction replaces with a token, which this
@@ -141,6 +142,8 @@ const secretValue = String.raw`(?:(["'])(?:\\.|(?!\3)[^\\\n])*\3\S*|\S+)`;
 const wrong = "invalid|bad|missing|expired|unexpected|unknown|wrong|no";
 
 const rules: ReadonlyArray<Rule> = [
+  // Before the rest, which would take a quoted value's closing quote.
+  redactQuotedKeys,
   // Credentials in a URL, as in a private Git repository's address.
   fixed(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1<redacted>@"),
   fixed(/\bBearer\s+\S+/gi, "Bearer <redacted>"),
@@ -207,8 +210,18 @@ const rules: ReadonlyArray<Rule> = [
     "<id>",
   ),
   labelled(/\b(serial(?:[\s_-]*number)?)(\s*[=:]\s*)(\S+)/gi, "serial"),
-  labelled(/\b(ssid)(\s*[=:]?\s*)((?:(['"]).*?\4|\S+))/gi, "ssid"),
+  // Not a quoted key, whose value has been dealt with.
+  labelled(
+    /\b(ssid)(?!\\*["']\s*[=:])(\s*[=:]?\s*)((?:(['"]).*?\4|\S+))/gi,
+    "ssid",
+  ),
 ];
+
+/**
+ * A short word or number, as most of JSON's keys and values are, which only
+ * the rules for names could match.
+ */
+const plainWord = /^(?!ssid)[a-z0-9]{1,15}$/i;
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -239,20 +252,28 @@ export interface Identities {
  * anywhere: credentials, emails, home directories, UUIDs, account IDs and
  * other long IDs, MAC and IP addresses, serial numbers, Wi-Fi network names,
  * long token-like strings, and the given user and host names. Personal
- * details are marked with `mark`, plain placeholders unless given.
+ * details are marked with `mark`, plain placeholders unless given. Valid JSON
+ * is redacted a string at a time, so it stays valid.
  */
 export const makeRedact = (
   identities: Identities = {},
   mark: Mark = placeholder,
 ) => {
-  const all = [
-    ...rules,
+  const names = [
     ...nameRule(identities.users ?? [], "user"),
     ...nameRule(identities.hosts ?? [], "host"),
   ];
 
-  return (text: string): string =>
-    all.reduce((result, rule) => rule(result, mark), text);
+  const all = [...rules, ...names];
+
+  const redact = (text: string): string =>
+    redactJson(text, redact, mark) ??
+    (plainWord.test(text) ? names : all).reduce(
+      (result, rule) => rule(result, mark),
+      text,
+    );
+
+  return redact;
 };
 
 export type Redact = ReturnType<typeof makeRedact>;

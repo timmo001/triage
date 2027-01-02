@@ -90,6 +90,55 @@ describe("redact", () => {
     expect(redact(input)).toBe(output);
   });
 
+  test.each([
+    ['{"password":"hunter2","b":2}', '{"password":"<redacted>","b":2}'],
+    ['{"serial":"AB12CD34EF","b":2}', '{"serial":"<serial>","b":2}'],
+    ['{"ssid":"My Wifi","b":2}', '{"ssid":"<ssid>","b":2}'],
+    [
+      '{"access_token":"a","client_secret":"b","refreshToken":"c","serialNumber":"d"}',
+      '{"access_token":"<redacted>","client_secret":"<redacted>","refreshToken":"<redacted>","serialNumber":"<serial>"}',
+    ],
+    [
+      '{"password" : "a \\"b\\" c", "token": 1234, "secret": null, "tokens": 12}',
+      '{"password" : "<redacted>", "token": "<redacted>", "secret": null, "tokens": 12}',
+    ],
+    [
+      '{"auth":{"user":"sam","keys":["a b"]},"b":2}',
+      '{"auth":{"user":"<redacted>","keys":["<redacted>"]},"b":2}',
+    ],
+    [
+      '{"msg":"sent Bearer abc.def","Authorization":"Basic abc","b":2}',
+      '{"msg":"sent Bearer <redacted>","Authorization":"<redacted>","b":2}',
+    ],
+    [
+      '{"url":"https://a.example","to":"sam@example.com","log":"up\\n10.0.0.1"}',
+      '{"url":"https://a.example","to":"<email>","log":"up\\n<ip>"}',
+    ],
+    [
+      '{"body":"{\\"password\\":\\"x y\\",\\"b\\":2}"}',
+      '{"body":"{\\"password\\":\\"<redacted>\\",\\"b\\":2}"}',
+    ],
+    ['sent {"token":"a b"} to alex', 'sent {"token":"<redacted>"} to <user>'],
+    ['["password:","hunter2"]', '["password:","<redacted>"]'],
+  ])("keeps JSON parseable: %s", (input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
+  test.each([
+    [
+      "{'password': \"it's a b\", 'serial': 'AB12', 'b': None}",
+      "{'password': \"<redacted>\", 'serial': '<serial>', 'b': None}",
+    ],
+    ["{'token': ['a b', 'c'], 'b': 1}", "{'token': '<redacted>', 'b': 1}"],
+    ['{"b":2,"password":"hunter2 and', '{"b":2,"password":"<redacted>'],
+    [
+      'body {\\"password\\":\\"x\\\\\\"y z\\",\\"b\\":2}',
+      'body {\\"password\\":\\"<redacted>\\",\\"b\\":2}',
+    ],
+  ])("redacts quoted keys outside valid JSON: %s", (input, output) => {
+    expect(redact(input)).toBe(output);
+  });
+
   test("leaves errors about tokens readable", () => {
     const text =
       "token expired, invalid_token: The token expired, InvalidToken: Bad signature";
