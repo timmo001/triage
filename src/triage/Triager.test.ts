@@ -1,27 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { Api, Event, Issue } from "@timmo001/effect-triage";
 import { ConfigProvider, Effect, Layer, Schema, Struct } from "effect";
+import { Store } from "../store/Store.js";
 import { toState, Triager } from "./Triager.js";
 import { Work } from "./Work.js";
-
-const detail = (id: string): Api.IssueDetail => {
-  const event = Event.Event.cases.LogError.make({
-    id,
-    host: "laptop",
-    source: "journal",
-    timestamp: 0,
-    severity: "err",
-    identifier: "example",
-    message: id,
-  });
-
-  return {
-    issue: Struct.assign(Issue.fromEvent(event), { id }),
-    events: [event],
-    warnings: [],
-    expired: 0,
-  };
-};
 
 const decodeRequest = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -61,7 +43,7 @@ const answers = {
  * Run `use` against a stub System One API that answers the issues in
  * `failing` with that HTTP status. `ids` are the undecided issues, latest
  * first, `asked` the ones the API was asked about and `saved` the ones decided.
- * Work comes as from a server with `daily` decisions left, or an `older` one
+ * Work comes as from a server that allows `daily` decisions, or an `older` one
  * that always answers from the first issue.
  */
 const withStub = (
@@ -73,32 +55,57 @@ const withStub = (
     saved: ReadonlyArray<string>,
   ) => Effect.Effect<void, unknown>,
   {
-    daily = Number.POSITIVE_INFINITY,
+    daily,
     older = false,
   }: { readonly daily?: number; readonly older?: boolean } = {},
 ) => {
   const asked: Array<string> = [];
   const saved: Array<string> = [];
-  const unused = () => Effect.die("unused");
+  const now = Date.now();
 
-  const work = Layer.succeed(Work, {
-    toDecide: (_, limit, after) =>
-      Effect.sync(() =>
-        ids
-          .slice(after === undefined || older ? 0 : ids.indexOf(after.id) + 1)
-          .filter((id) => !saved.includes(id))
-          .slice(0, Math.min(limit, Api.maxWork, daily - saved.length))
-          .map(detail),
-      ),
-    saveDecision: ({ issueId }) =>
-      Effect.sync(() => {
-        saved.push(issueId);
+  const events = ids.map((id, index) =>
+    Event.Event.cases.LogError.make({
+      id,
+      host: "laptop",
+      source: "journal",
+      timestamp: now - index * 1000,
+      severity: "err",
+      identifier: id,
+      message: id,
+    }),
+  );
+
+  const work = Layer.effect(
+    Work,
+    Effect.gen(function* () {
+      const store = yield* Store;
+      const work = yield* Work;
+
+      yield* store.add(events);
+
+      return Work.of({
+        ...work,
+        toDecide: (model, limit, after) =>
+          work.toDecide(model, limit, older ? undefined : after),
+        saveDecision: (decision) =>
+          work.saveDecision(decision).pipe(
+            Effect.tap(
+              Effect.sync(() => {
+                saved.push(asked.at(-1) ?? "");
+              }),
+            ),
+          ),
+      });
+    }),
+  ).pipe(
+    Layer.provide(
+      Work.layerStore({
+        by: "server",
+        ...(daily !== undefined && { decideDaily: daily }),
       }),
-    toSuggest: unused,
-    issue: unused,
-    saveSuggestion: unused,
-    values: unused,
-  });
+    ),
+    Layer.provide(Store.layerFile(":memory:")),
+  );
 
   return Effect.gen(function* () {
     const api = yield* Effect.acquireRelease(
@@ -234,6 +241,20 @@ describe("decide", () => {
           }),
         { older: true },
       ));
+  });
+
+  test("decides on more issues than one request holds", () => {
+    const ids = Array.from(
+      { length: Api.maxWork + 10 },
+      (_, n) => `issue-${n}`,
+    );
+
+    return withStub(ids, {}, (triager, _, saved) =>
+      Effect.gen(function* () {
+        yield* triager.decide(ids.length);
+        expect(saved).toEqual(ids);
+      }),
+    );
   });
 
   // An unknown model's 404 has the same error reason as a rejected issue.

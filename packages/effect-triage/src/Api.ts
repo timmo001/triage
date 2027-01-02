@@ -923,6 +923,9 @@ export class WorkGroup extends HttpApiGroup.make("work")
         decisionModel: Schema.String,
         worth: Schema.Finite,
         limit: Schema.optional(Schema.Int),
+        /** The last issue of an earlier answer, as for `toDecide`. */
+        afterSeen: Schema.optional(Schema.Finite),
+        afterId: Schema.optional(Schema.String),
       },
       success: Schema.Array(IssueDetail),
     }),

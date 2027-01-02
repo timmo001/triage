@@ -391,6 +391,17 @@ const IssuesHandlers = HttpApiBuilder.group(
   }),
 );
 
+const toPosition = ({
+  afterSeen,
+  afterId,
+}: {
+  readonly afterSeen?: number | undefined;
+  readonly afterId?: string | undefined;
+}) =>
+  afterSeen === undefined || afterId === undefined
+    ? undefined
+    : { lastSeen: afterSeen, id: afterId };
+
 const WorkHandlers = HttpApiBuilder.group(
   Api.Api,
   "work",
@@ -403,10 +414,8 @@ const WorkHandlers = HttpApiBuilder.group(
         work
           .toDecide(
             query.model,
-            bounded(query.limit, Api.maxWork, Api.maxWork),
-            query.afterSeen === undefined || query.afterId === undefined
-              ? undefined
-              : { lastSeen: query.afterSeen, id: query.afterId },
+            Math.max(query.limit ?? Api.maxWork, 1),
+            toPosition(query),
           )
           .pipe(Effect.orDie),
       saveDecision: Effect.fn(function* ({ payload }) {
@@ -420,7 +429,8 @@ const WorkHandlers = HttpApiBuilder.group(
             model: query.model,
             decisionModel: query.decisionModel,
             worth: query.worth,
-            limit: bounded(query.limit, Api.maxWork, Api.maxWork),
+            limit: Math.max(query.limit ?? Api.maxWork, 1),
+            after: toPosition(query),
           })
           .pipe(Effect.orDie),
       issue: Effect.fn(function* ({ params }) {

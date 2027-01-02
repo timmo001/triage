@@ -2,22 +2,24 @@ import { AnthropicClient, AnthropicLanguageModel } from "@effect/ai-anthropic";
 import { OpenAiClient, OpenAiLanguageModel } from "@effect/ai-openai-compat";
 import { type Api, Issue } from "@timmo001/effect-triage";
 import {
+  Clock,
   Config,
   Context,
   type Duration,
   Effect,
   Layer,
   Option,
+  Predicate,
   Schedule,
   Schema,
 } from "effect";
-import { LanguageModel, Prompt } from "effect/ai";
+import { type AiError, LanguageModel, Prompt } from "effect/ai";
 import { FetchHttpClient } from "effect/http";
 import { IssueNotFound } from "../store/Store.js";
 import { clear, toState } from "./Triager.js";
-import { revealed } from "./internal.js";
+import { askEach, revealed } from "./internal.js";
 import { correctUserUnit, unitCommands } from "./unitCommands.js";
-import { Work } from "./Work.js";
+import { dayMillis, Work } from "./Work.js";
 
 /**
  * Which API writes suggestions: any OpenAI-compatible or Anthropic-compatible
@@ -74,6 +76,16 @@ export class NoStoredEvents extends Schema.TaggedError<NoStoredEvents>()(
   }
 }
 
+/** The model answered, but only to refuse what the issue holds. */
+export class SuggestionRefused extends Schema.TaggedError<SuggestionRefused>()(
+  "SuggestionRefused",
+  { issueId: Schema.String },
+) {
+  override get message() {
+    return `The model refused to suggest a fix for issue ${this.issueId}`;
+  }
+}
+
 /**
  * Asks a language model how to fix an issue, from its stored, redacted
  * events only.
@@ -93,7 +105,9 @@ export class Suggester extends Context.Service<
     /**
      * Suggest fixes for issues `decisionModel` rated at least `worth` that
      * this model hasn't suggested a fix for yet, most recently seen first,
-     * within the daily limit where the suggestions are kept.
+     * within the daily limit where the suggestions are kept. An issue the
+     * model refuses is logged and skipped, then left out until a restart once
+     * a later suggestion in the run shows the model works.
      */
     suggestWorth(options: {
       readonly decisionModel: string;
@@ -125,6 +139,9 @@ export class Suggester extends Context.Service<
         const work = yield* Work;
         const model = yield* LanguageModel.LanguageModel;
         const name = `${options.provider}/${options.model}`;
+        const refused = new Set<string>();
+        // When the model answered with a refusal, which costs as a suggestion.
+        let refusals: ReadonlyArray<number> = [];
 
         return Suggester.of({
           suggest: Effect.fn("Suggester.suggest")(function* (issueId) {
@@ -148,11 +165,60 @@ export class Suggester extends Context.Service<
           }),
           suggestWorth: Effect.fn("Suggester.suggestWorth")(
             function* (request) {
-              const issues = yield* work.toSuggest({ ...request, model: name });
+              const since = (yield* Clock.currentTimeMillis) - dayMillis;
+              const suggestions: Array<Suggestion> = [];
+              // Refused since the last suggestion. An account's error can look
+              // the same, and only a suggestion after it shows it wasn't one.
+              const unsure = new Set<string>();
 
-              return yield* Effect.forEach(issues, (detail) =>
-                suggestFor(work, model, name, detail, options.reveal),
-              );
+              refusals = refusals.filter((at) => at >= since);
+
+              const skipping = (issue: Issue.Issue, error: Error) =>
+                Effect.logWarning(
+                  `Skipping issue ${issue.id}, which the model refused: ${error.message}`,
+                );
+
+              const ask = (detail: Api.IssueDetail) =>
+                suggestFor(work, model, name, detail, options.reveal).pipe(
+                  Effect.map((suggestion) => {
+                    suggestions.push(suggestion);
+                    unsure.forEach((id) => refused.add(id));
+                    unsure.clear();
+
+                    return true;
+                  }),
+                  Effect.catchTags({
+                    SuggestionRefused: Effect.fnUntraced(function* (error) {
+                      refused.add(detail.issue.id);
+                      refusals = [...refusals, yield* Clock.currentTimeMillis];
+                      yield* skipping(detail.issue, error);
+
+                      return true;
+                    }),
+                    AiError: (error) => {
+                      if (!isRefusal(error)) {
+                        return Effect.fail(error);
+                      }
+
+                      unsure.add(detail.issue.id);
+
+                      return skipping(detail.issue, error).pipe(
+                        Effect.as(false),
+                      );
+                    },
+                  }),
+                );
+
+              yield* askEach({
+                limit: request.limit,
+                skip: refused,
+                unsaved: () => refusals.length,
+                next: (limit, after) =>
+                  work.toSuggest({ ...request, model: name, limit, after }),
+                ask,
+              });
+
+              return suggestions;
             },
           ),
         });
@@ -310,6 +376,24 @@ const describe = ({
   };
 };
 
+/**
+ * What an account's error says when it comes as a 400, which Anthropic's API
+ * does with the same type as a prompt that's too long.
+ */
+const accountError =
+  /credit balance is too low|reached your specified .{0,20}usage limits|organization has been disabled|insufficient_quota|billing_/i;
+
+/**
+ * Whether the API seems to have refused what one issue's request holds, such as
+ * a prompt too long for the model. An unknown model is an `InvalidRequestError`
+ * too, with a 404, but would fail for every issue.
+ */
+const isRefusal = ({ message, reason }: AiError.AiError) =>
+  Predicate.isTagged(reason, "ContentPolicyError") ||
+  (Predicate.isTagged(reason, "InvalidRequestError") &&
+    [400, 422].includes(reason.http?.response?.status ?? 0) &&
+    !accountError.test(message));
+
 const suggestFor = Effect.fnUntraced(function* (
   work: Work["Service"],
   model: LanguageModel.LanguageModel,
@@ -330,6 +414,10 @@ const suggestFor = Effect.fnUntraced(function* (
       Prompt.setSystem(instructions),
     ),
   });
+
+  if (response.finishReason === "content-filter") {
+    return yield* new SuggestionRefused({ issueId: issue.id });
+  }
 
   const text = correctUserUnit(response.text, described.issue);
 

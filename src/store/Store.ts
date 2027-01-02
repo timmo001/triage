@@ -2703,13 +2703,15 @@ export class Store extends Context.Service<
     >;
     /**
      * Open issues `decisionModel` rated at least `worth` that `model` hasn't
-     * suggested a fix for yet, most recently seen first.
+     * suggested a fix for yet, most recently seen first, from the one after
+     * `after`.
      */
     unsuggested(options: {
       readonly model: string;
       readonly decisionModel: string;
       readonly worth: number;
       readonly limit: number;
+      readonly after?: Position | undefined;
     }): Effect.Effect<ReadonlyArray<Issue.Issue>, StoreError>;
     /** How many suggestions a model has made since `since`, in milliseconds. */
     suggestedSince(
@@ -5606,9 +5608,12 @@ export class Store extends Context.Service<
         decisionModel: Schema.String,
         worth: Schema.Finite,
         limit: Schema.Int,
+        after: Schema.UndefinedOr(
+          Schema.Struct({ lastSeen: Schema.Finite, id: Schema.String }),
+        ),
       }),
       Result: IssueRow,
-      execute: ({ model, decisionModel, worth, limit }) => sql`
+      execute: ({ model, decisionModel, worth, limit, after }) => sql`
         SELECT issues.* FROM issues JOIN decisions ON decisions.issue_id = issues.id
         WHERE decisions.model = ${decisionModel}
           AND decisions.worth >= ${worth}
@@ -5617,7 +5622,8 @@ export class Store extends Context.Service<
           AND issues.id NOT IN (
             SELECT issue_id FROM suggestions WHERE model = ${model}
           )
-        ORDER BY issues.last_seen DESC
+        ${after === undefined ? sql`` : sql`AND (issues.last_seen, issues.id) < (${after.lastSeen}, ${after.id})`}
+        ORDER BY issues.last_seen DESC, issues.id DESC
         LIMIT ${limit}
       `,
     });
@@ -5628,8 +5634,13 @@ export class Store extends Context.Service<
         readonly decisionModel: string;
         readonly worth: number;
         readonly limit: number;
+        readonly after?: Position | undefined;
       }) {
-        const rows = yield* listUnsuggested(options);
+        const rows = yield* listUnsuggested({
+          ...options,
+          after: options.after,
+        });
+
         const now = yield* Clock.currentTimeMillis;
 
         return rows.map((row) => toIssue(row, now, windows));

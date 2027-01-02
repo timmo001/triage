@@ -1,6 +1,7 @@
-import type { Event, Issue } from "@timmo001/effect-triage";
+import { Api, type Event, type Issue } from "@timmo001/effect-triage";
 import { Effect, Struct } from "effect";
-import type { Work } from "./Work.js";
+import type { Position } from "../store/Store.js";
+import type { Work, WorkError } from "./Work.js";
 
 const privateIpv4 = (octets: ReadonlyArray<number>) => {
   const [a = -1, b = -1] = octets;
@@ -99,4 +100,89 @@ export const revealed = Effect.fnUntraced(function* (
       }),
     ),
   };
+});
+
+type Next = (
+  limit: number,
+  after?: Position,
+) => Effect.Effect<ReadonlyArray<Api.IssueDetail>, WorkError>;
+
+/**
+ * Up to `limit` of the issues `next` gives out that aren't in `skip`. Skipped
+ * issues keep waiting and one request holds only so many, so this asks for the
+ * issues after the last answer's until it has enough or there are no more.
+ * `unsaved` answers count towards the daily limit here, as nothing was kept of
+ * them where it's applied.
+ */
+const waiting = Effect.fnUntraced(function* (
+  next: Next,
+  limit: number,
+  skip: ReadonlySet<string>,
+  unsaved: number,
+) {
+  const size = limit + Math.min(skip.size, Api.maxWork);
+  const found = new Map<string, Api.IssueDetail>();
+  let page = yield* next(size);
+
+  // A short first answer can mean the daily limit is near, and later ones
+  // don't add to what it allows.
+  const wanted = Math.min(limit, page.length - unsaved);
+
+  while (true) {
+    // None are new at the end, or from an older server repeating its answer.
+    const added = page.filter(({ issue }) => !found.has(issue.id));
+
+    for (const detail of added) {
+      found.set(detail.issue.id, detail);
+    }
+
+    const issues = [...found.values()].filter(
+      ({ issue }) => !skip.has(issue.id),
+    );
+
+    const last = page.at(-1);
+
+    if (issues.length >= wanted || added.length === 0 || last === undefined) {
+      return issues.slice(0, Math.max(wanted, 0));
+    }
+
+    page = yield* next(size, last.issue);
+  }
+});
+
+/**
+ * Ask a model about the issues `next` gives out that aren't in `skip`, newest
+ * first and each at most once, until `limit` of them count or none are left.
+ * `ask` says whether its issue counts.
+ */
+export const askEach = Effect.fnUntraced(function* <E>(options: {
+  readonly limit: number;
+  readonly skip: ReadonlySet<string>;
+  readonly unsaved?: () => number;
+  readonly next: Next;
+  readonly ask: (detail: Api.IssueDetail) => Effect.Effect<boolean, E>;
+}) {
+  const asked = new Set<string>();
+  let left = options.limit;
+
+  while (left > 0) {
+    const issues = yield* waiting(
+      options.next,
+      left,
+      new Set([...options.skip, ...asked]),
+      options.unsaved?.() ?? 0,
+    );
+
+    if (issues.length === 0) {
+      return;
+    }
+
+    for (const detail of issues) {
+      asked.add(detail.issue.id);
+
+      if (yield* options.ask(detail)) {
+        left--;
+      }
+    }
+  }
 });

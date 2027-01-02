@@ -1,4 +1,4 @@
-import type { Api } from "@timmo001/effect-triage";
+import { Api } from "@timmo001/effect-triage";
 import { TriageClient } from "@timmo001/effect-triage-client";
 import {
   Clock,
@@ -33,6 +33,9 @@ export class WorkError extends Schema.TaggedError<WorkError>()("WorkError", {
 
 const toWorkError = (cause: unknown) => new WorkError({ cause });
 
+const toQuery = (after: Position | undefined) =>
+  after === undefined ? {} : { afterSeen: after.lastSeen, afterId: after.id };
+
 /**
  * Where decide and suggest get their issues and keep their answers: the local
  * store, or a server this device works for. Daily limits are applied where the
@@ -44,9 +47,9 @@ export class Work extends Context.Service<
     /**
      * Open issues `model` hasn't decided on since they were first seen or
      * last regressed, with their latest events, most recently seen first.
-     * Fewer than `limit` once the daily limit is near. With `after`, only the
-     * issues that come after that one, except from an older server, which
-     * starts from the first again.
+     * Never more than `Api.maxWork`, and fewer than `limit` once the daily
+     * limit is near. With `after`, only the issues that come after that one,
+     * except from an older server, which starts from the first again.
      */
     toDecide(
       model: string,
@@ -58,13 +61,14 @@ export class Work extends Context.Service<
     /**
      * Issues `decisionModel` rated at least `worth` that `model` hasn't
      * suggested a fix for, with their latest events, most recently seen
-     * first. Fewer than `limit` once the daily limit is near.
+     * first. Limited and continued with `after` as `toDecide` is.
      */
     toSuggest(options: {
       readonly model: string;
       readonly decisionModel: string;
       readonly worth: number;
       readonly limit: number;
+      readonly after?: Position | undefined;
     }): Effect.Effect<ReadonlyArray<Api.IssueDetail>, WorkError>;
     /** One issue with its latest events, to suggest a fix for on request. */
     issue(id: string): Effect.Effect<Option.Option<Api.IssueDetail>, WorkError>;
@@ -96,17 +100,23 @@ export class Work extends Context.Service<
       Effect.gen(function* () {
         const store = yield* Store;
 
-        const left = Effect.fnUntraced(function* (
+        /** How many of `limit` issues one request can give out. */
+        const allow = Effect.fnUntraced(function* (
+          limit: number,
           daily: number | undefined,
           since: (since: number) => Effect.Effect<number, StoreError>,
         ) {
+          const most = Math.min(limit, Api.maxWork);
+
           if (daily === undefined) {
-            return Number.POSITIVE_INFINITY;
+            return most;
           }
 
-          return (
-            daily - (yield* since((yield* Clock.currentTimeMillis) - dayMillis))
+          const used = yield* since(
+            (yield* Clock.currentTimeMillis) - dayMillis,
           );
+
+          return Math.min(most, daily - used);
         });
 
         const details = (ids: ReadonlyArray<{ readonly id: string }>) =>
@@ -116,11 +126,8 @@ export class Work extends Context.Service<
 
         return Work.of({
           toDecide: Effect.fn("Work.toDecide")(function* (model, limit, after) {
-            const allowed = Math.min(
-              limit,
-              yield* left(options.decideDaily, (since) =>
-                store.decidedSince(model, since),
-              ),
+            const allowed = yield* allow(limit, options.decideDaily, (since) =>
+              store.decidedSince(model, since),
             );
 
             if (allowed <= 0) {
@@ -136,11 +143,10 @@ export class Work extends Context.Service<
               .saveDecision(decision, options.by)
               .pipe(Effect.mapError(toWorkError)),
           toSuggest: Effect.fn("Work.toSuggest")(function* (request) {
-            const allowed = Math.min(
+            const allowed = yield* allow(
               request.limit,
-              yield* left(options.suggestDaily, (since) =>
-                store.suggestedSince(request.model, since),
-              ),
+              options.suggestDaily,
+              (since) => store.suggestedSince(request.model, since),
             );
 
             if (allowed <= 0) {
@@ -193,10 +199,7 @@ export class Work extends Context.Service<
                     query: {
                       model,
                       limit,
-                      ...(after !== undefined && {
-                        afterSeen: after.lastSeen,
-                        afterId: after.id,
-                      }),
+                      ...toQuery(after),
                     },
                   })
                   .pipe(Effect.mapError(toWorkError)),
@@ -204,9 +207,9 @@ export class Work extends Context.Service<
                 client.work
                   .saveDecision({ payload: decision })
                   .pipe(Effect.mapError(toWorkError)),
-              toSuggest: (request) =>
+              toSuggest: ({ after, ...request }) =>
                 client.work
-                  .toSuggest({ query: request })
+                  .toSuggest({ query: { ...request, ...toQuery(after) } })
                   .pipe(Effect.mapError(toWorkError)),
               issue: (id) =>
                 client.work.issue({ params: { id } }).pipe(
