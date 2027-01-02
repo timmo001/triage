@@ -134,12 +134,37 @@ const labelled =
         `${label}${separator}${mark(kind, value)}`,
     );
 
+/** A labelled secret's value: quoted, spaces and all, or up to a space. */
+const secretValue = String.raw`(?:(["'])(?:\\.|(?!\3)[^\\\n])*\3\S*|\S+)`;
+
+/** What makes a name an error's rather than a token's, as in `invalid_token: ...`. */
+const wrong = "invalid|bad|missing|expired|unexpected|unknown|wrong|no";
+
 const rules: ReadonlyArray<Rule> = [
   // Credentials in a URL, as in a private Git repository's address.
   fixed(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1<redacted>@"),
   fixed(/\bBearer\s+\S+/gi, "Bearer <redacted>"),
   fixed(
-    /\b(password|passwd|secret|token|api[_-]?key|auth(?:orization)?)(\s*[=:]\s*)\S+/gi,
+    new RegExp(
+      String.raw`\b(password|passwd|secret|token|api[_-]?key|auth(?:orization)?)(\s*[=:]\s*)${secretValue}`,
+      "gi",
+    ),
+    "$1$2<redacted>",
+  ),
+  // A label that ends a longer name, such as access_token= or GITHUB_TOKEN=.
+  fixed(
+    new RegExp(
+      String.raw`(?<=_)(?<!(?<![a-z])(?:${wrong})_)(password|passwd|secret|token|api[_-]?key)(\s*[=:]\s*)${secretValue}`,
+      "gi",
+    ),
+    "$1$2<redacted>",
+  ),
+  // Or clientSecret:, but not an error's class, such as InvalidToken:.
+  fixed(
+    new RegExp(
+      String.raw`(Password|Passwd|Secret|Token|Api[_-]?[Kk]ey)(?<=\b(?!(?:${wrong})[A-Z])[a-z]\w{0,64}(?:Password|Passwd|Secret|Token|[Kk]ey))(\s*[=:]\s*)${secretValue}`,
+      "g",
+    ),
     "$1$2<redacted>",
   ),
   // An email address, but not a templated unit's name, such as
@@ -150,8 +175,9 @@ const rules: ReadonlyArray<Rule> = [
     "email",
   ),
   fixed(/\/home\/[^/\s]+/g, "~"),
+  // Whatever it runs into, which may be more of an ID.
   fixed(
-    /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+    /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[0-9a-z]*/gi,
     "<uuid>",
   ),
   marked(/\b[0-9a-f]{2}([:_-])[0-9a-f]{2}(?:\1[0-9a-f]{2}){4}\b/gi, "mac"),
@@ -169,16 +195,18 @@ const rules: ReadonlyArray<Rule> = [
   ),
   fixed(/\b[0-9a-f]{32,}\b/gi, "<id>"),
   fixed(/\b[A-Za-z0-9+_-]{40,}={0,2}/g, "<redacted>"),
+  // One of exactly 40 that starts with +, where \b doesn't.
+  fixed(
+    /(?<![A-Za-z0-9+_-])\+\w[A-Za-z0-9+_-]{38}(?![A-Za-z0-9+_-])={0,2}/g,
+    "+<redacted>",
+  ),
   // Account and list IDs, such as a Google Tasks list's: 16 or more letters
   // and digits mixing upper and lower case and digits, which words don't.
   fixed(
     /\b(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{16,}={0,2}(?![\w+/-])/g,
     "<id>",
   ),
-  labelled(
-    /\b(serial(?:\s*number)?|SerialNumber)(\s*[=:]\s*)(\S+)/gi,
-    "serial",
-  ),
+  labelled(/\b(serial(?:[\s_-]*number)?)(\s*[=:]\s*)(\S+)/gi, "serial"),
   labelled(/\b(ssid)(\s*[=:]?\s*)((?:(['"]).*?\4|\S+))/gi, "ssid"),
 ];
 

@@ -71,8 +71,30 @@ describe("redact", () => {
       "see https://example.com/@someone and ws://supervisor/core",
       "see https://example.com/@someone and ws://supervisor/core",
     ],
+    ["id 123e4567-e89b-42d3-a456-426614174000abc gone", "id <uuid> gone"],
+    [`got +${"aB3-".repeat(9)}xyz back`, "got +<redacted> back"],
+    [
+      `${"-".repeat(40)} +${"-".repeat(39)}`,
+      `${"-".repeat(40)} +${"-".repeat(39)}`,
+    ],
+    [
+      "access_token=abc GITHUB_TOKEN=def clientSecret: ghi",
+      "access_token=<redacted> GITHUB_TOKEN=<redacted> clientSecret: <redacted>",
+    ],
+    ['password="my pass word" sent', "password=<redacted> sent"],
+    [
+      "invalid_token: access_token=abc invalidToken:refreshToken=def",
+      "invalid_token: access_token=<redacted> invalidToken:refreshToken=<redacted>",
+    ],
   ])("%s", (input, output) => {
     expect(redact(input)).toBe(output);
+  });
+
+  test("leaves errors about tokens readable", () => {
+    const text =
+      "token expired, invalid_token: The token expired, InvalidToken: Bad signature";
+
+    expect(redact(text)).toBe(text);
   });
 
   test("leaves times, versions and C++ scopes alone", () => {
