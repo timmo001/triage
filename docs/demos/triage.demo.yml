@@ -9,7 +9,9 @@ site:
 url: /embeds/demo/?arriving
 views:
   wide:
-    viewport: 1040x472
+    # Narrow, so the text is easy to read. The bottom edge falls just above the
+    # issue page's buttons, and can cut a row, as the list goes on
+    viewport: 1040x465
     hide:
       # The title card says it's made up
       - gw-banner
@@ -30,15 +32,22 @@ steps:
       - press: 'role=link[name="photo-viewer crashed with SIGBUS"]'
       - wait: 'role=heading[name="photo-viewer crashed with SIGBUS"]'
     hold: 1
+  - id: scroll
+    do:
+      - scroll: { by: 824 }
+    hold: 0.5
   - id: cause
     caption: "Its likely cause: the app itself"
-    do:
-      - scroll: { by: 805 }
-    hold: 3
+    # With ?arriving, its table has more room, so the ring is clear of the text
+    highlight: 'role=cell[name="Application"]'
+    do: []
+    hold: 2.5
   - id: fix
     caption: And a suggested fix
+    # Its steps, as a ring around the whole card runs through its text
+    highlight: .suggestion ol
     do: []
-    hold: 5.5
+    hold: 6
 poster: fix
 end:
   - triage.timmo.dev
@@ -47,3 +56,4 @@ watch:
   - web/src
   - web/demo.html
   - web/build-demo.ts
+  - web/translations/en.jsonc
